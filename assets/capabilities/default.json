@@ -1,0 +1,19 @@
+{
+  "identifier": "default",
+  "windows": ["main"],
+  "commands": [
+    "tasks:list",
+    "tasks:add",
+    "tasks:toggle",
+    "tasks:delete",
+    "window:drag",
+    "window:resize",
+    "window:minimize",
+    "window:maximize",
+    "window:close",
+    "window:state",
+    "system:version",
+    "system:ping"
+  ],
+  "events": ["tasks:update"]
+}

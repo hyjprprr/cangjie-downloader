@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: radial-gradient(1200px 700px at 50% -10%, #172033 0%, #0b0e14 55%, #080a0f 100%);
+    color: #e9edf5;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+    padding: 40px 56px;
+  }
+  .head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 26px; }
+  .head h1 { font-size: 24px; margin: 0; font-weight: 600; letter-spacing: .5px; }
+  .head span { color: #8b96ad; font-size: 13px; }
+  .row { display: flex; gap: 28px; }
+  .card {
+    flex: 1;
+    background: linear-gradient(180deg, rgba(255,255,255,0.045), rgba(255,255,255,0.015));
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 22px;
+    padding: 26px 28px 22px;
+  }
+  .card-top { display: flex; align-items: center; gap: 22px; }
+  .hero { width: 176px; height: 176px; filter: drop-shadow(0 18px 36px rgba(0,0,0,.45)); }
+  .meta h2 { margin: 0 0 8px; font-size: 19px; font-weight: 600; }
+  .meta p { margin: 0; color: #8b96ad; font-size: 13px; line-height: 1.7; max-width: 300px; }
+  .tag { display: inline-block; margin-top: 12px; padding: 3px 9px; border-radius: 999px;
+         font-size: 11px; color: #9fc0ff; background: rgba(91,140,255,.14);
+         border: 1px solid rgba(91,140,255,.25); }
+  .sizes { display: flex; align-items: flex-end; gap: 22px; margin-top: 24px; padding-top: 20px;
+           border-top: 1px solid rgba(255,255,255,.06); }
+  .size { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .size img { image-rendering: auto; }
+  .size b { font-size: 11px; font-weight: 400; color: #737f96; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <h1>仓颉下载器 · 图标方案</h1>
+    <span>深色圆角底 / 蓝紫渐变 / 无文字，兼顾 32px 以下识别</span>
+  </div>
+  <div class="row">
+    <div class="card">
+      <div class="card-top">
+        <img class="hero" src="../export/icon-a-1024.png" alt="方案 A" />
+        <div class="meta">
+          <h2>方案 A · 分片进度环</h2>
+          <p>六段进度环对应多线程分片，中心下载箭头明确语义；与主界面的环形进度、蓝紫渐变保持一致。</p>
+          <span class="tag">推荐 · 辨识度更高</span>
+        </div>
+      </div>
+      <div class="sizes">
+        <div class="size"><img src="../export/icon-a-1024.png" width="64" height="64" alt="64" /><b>64</b></div>
+        <div class="size"><img src="../export/icon-a-1024.png" width="48" height="48" alt="48" /><b>48</b></div>
+        <div class="size"><img src="../export/icon-a-1024.png" width="32" height="32" alt="32" /><b>32</b></div>
+        <div class="size"><img src="../export/icon-a-1024.png" width="24" height="24" alt="24" /><b>24</b></div>
+        <div class="size"><img src="../export/icon-a-1024.png" width="16" height="16" alt="16" /><b>16</b></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-top">
+        <img class="hero" src="../export/icon-b-1024.png" alt="方案 B" />
+        <div class="meta">
+          <h2>方案 B · 双层箭头</h2>
+          <p>双下箭头加收纳托盘，强调“下载落盘”和速度感；造型更偏动效风格，视觉重量更轻。</p>
+          <span class="tag" style="color:#b9b3ff;background:rgba(139,124,255,.12);border-color:rgba(139,124,255,.24)">备选</span>
+        </div>
+      </div>
+      <div class="sizes">
+        <div class="size"><img src="../export/icon-b-1024.png" width="64" height="64" alt="64" /><b>64</b></div>
+        <div class="size"><img src="../export/icon-b-1024.png" width="48" height="48" alt="48" /><b>48</b></div>
+        <div class="size"><img src="../export/icon-b-1024.png" width="32" height="32" alt="32" /><b>32</b></div>
+        <div class="size"><img src="../export/icon-b-1024.png" width="24" height="24" alt="24" /><b>24</b></div>
+        <div class="size"><img src="../export/icon-b-1024.png" width="16" height="16" alt="16" /><b>16</b></div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "identifier": "default",
+  "windows": ["main"],
+  "commands": [
+    "tasks:list",
+    "tasks:add",
+    "tasks:toggle",
+    "tasks:delete",
+    "system:version",
+    "system:ping"
+  ],
+  "events": ["tasks:update"]
+}

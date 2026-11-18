@@ -1,0 +1,29 @@
+# 仓颉构建产物
+/target/
+targets/*/target/
+targets/ohos/entry/build/
+targets/ohos/.hvigor/
+targets/ohos/oh_modules/
+*.cjo
+
+# 单文件打包产物（可用 pack.bat 重建）
+/dist-single/
+/dist/
+
+# 前端构建产物（由 scripts/build-ui.js 从 ui-src 生成）
+/assets/ui/index.html
+
+# 依赖与缓存
+/node_modules/
+.cjpm/
+*.log
+
+# 第三方 CLI 预编译二进制（需要时由 CLI 自行构建/缓存）
+/vendor/cj-tauri/prebuilt/
+
+# 编辑器 / 系统文件
+/.idea/
+*.iml
+.DS_Store
+Thumbs.db
+desktop.ini

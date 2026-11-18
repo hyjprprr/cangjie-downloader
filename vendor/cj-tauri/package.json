@@ -1,0 +1,53 @@
+{
+  "name": "cj-tauri",
+  "version": "2.4.6",
+  "description": "Tauri for the Cangjie language: a scaffold CLI for hybrid desktop apps — Cangjie backend (statically compiled) plus a system WebView frontend (HTML/CSS/JS), with a bidirectional IPC bridge and a capability-based security model. Windows, Linux and HarmonyOS PC.",
+  "keywords": [
+    "cangjie",
+    "cangjie-lang",
+    "仓颉",
+    "tauri",
+    "webview",
+    "webview2",
+    "webkitgtk",
+    "desktop",
+    "gui",
+    "framework",
+    "ipc",
+    "cli",
+    "scaffold",
+    "cross-platform",
+    "windows",
+    "linux",
+    "ohos",
+    "harmonyos"
+  ],
+  "license": "MIT",
+  "bin": {
+    "cj-tauri": "bin/cj-tauri.js"
+  },
+  "files": [
+    "bin/",
+    "prebuilt/",
+    "src/",
+    "native/",
+    "cli/",
+    "cjpm.toml",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yangyongzhen/cj-tauri.git"
+  },
+  "homepage": "https://github.com/yangyongzhen/cj-tauri#readme",
+  "bugs": {
+    "url": "https://github.com/yangyongzhen/cj-tauri/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>仓颉下载器 · CangjieDL</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%235B8CFF'/%3E%3Cpath d='M16 7v11m0 0 4.5-4.5M16 18l-4.5-4.5M9 23h14' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<header class="titlebar" id="titlebar">
+  <div class="tb-brand">
+    <svg class="tb-logo" viewBox="0 0 32 32" aria-hidden="true">
+      <defs>
+        <linearGradient id="tbGrad" x1="6" y1="6" x2="26" y2="27" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stop-color="#4cc9ff" />
+          <stop offset="0.5" stop-color="#5b8cff" />
+          <stop offset="1" stop-color="#8b7cff" />
+        </linearGradient>
+      </defs>
+      <rect x="1" y="1" width="30" height="30" rx="9" fill="#0c1220" stroke="rgba(255,255,255,.09)" />
+      <g fill="none" stroke="url(#tbGrad)" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m9.2 8.6 6.8 6.8 6.8-6.8" />
+        <path d="m9.2 15.8 6.8 6.8 6.8-6.8" />
+      </g>
+      <path d="M10.8 25.6h10.4" stroke="url(#tbGrad)" stroke-width="2.4" stroke-linecap="round" opacity=".6" />
+    </svg>
+    <div class="tb-text">
+      <strong>仓颉下载器</strong>
+      <span>CangjieDL · v0.1</span>
+    </div>
+  </div>
+  <div class="tb-drag" id="tbDrag"></div>
+  <div class="win-controls">
+    <button class="win-btn" id="winMin" type="button" title="最小化" aria-label="最小化">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3.4 8.5h9.2"/></svg>
+    </button>
+    <button class="win-btn" id="winMax" type="button" title="最大化" aria-label="最大化">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3.9" y="3.9" width="8.2" height="8.2" rx="1.1"/></svg>
+    </button>
+    <button class="win-btn close" id="winClose" type="button" title="关闭" aria-label="关闭">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4.4 4.4 7.2 7.2M11.6 4.4l-7.2 7.2"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="app">
+  <!-- 左侧导航 -->
+  <aside class="sidebar card">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 4v10m0 0 4-4m-4 4-4-4" />
+          <path d="M5 17v1.6c0 .8.6 1.4 1.4 1.4h11.2c.8 0 1.4-.6 1.4-1.4V17" />
+        </svg>
+      </div>
+      <div class="brand-text">
+        <strong>仓颉下载器</strong>
+        <span>Cangjie Downloader</span>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <p class="nav-label">任务</p>
+      <button class="nav-item active" data-filter="all">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></svg>
+        <span>全部任务</span><em class="nav-count" data-count="all">0</em>
+      </button>
+      <button class="nav-item" data-filter="downloading">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.5v11m0 0 4-4m-4 4-4-4"/><path d="M4.5 18.5h15"/></svg>
+        <span>下载中</span><em class="nav-count" data-count="downloading">0</em>
+      </button>
+      <button class="nav-item" data-filter="completed">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="m8.4 12.2 2.5 2.5 4.7-5"/></svg>
+        <span>已完成</span><em class="nav-count" data-count="completed">0</em>
+      </button>
+      <button class="nav-item" data-filter="paused">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M10 9v6M14 9v6"/></svg>
+        <span>已暂停</span><em class="nav-count" data-count="paused">0</em>
+      </button>
+
+      <p class="nav-label">协议</p>
+      <button class="nav-item" data-filter="magnet">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5v6.5a6 6 0 0 0 12 0V4.5h-4V11a2 2 0 0 1-4 0V4.5H6Z"/><path d="M6 8.5h4M14 8.5h4"/></svg>
+        <span>磁力链接</span><em class="nav-count" data-count="magnet">0</em>
+      </button>
+      <button class="nav-item" data-filter="http">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.3 3.9 5.3 3.9 8.5s-1.4 6.2-3.9 8.5c-2.5-2.3-3.9-5.3-3.9-8.5s1.4-6.2 3.9-8.5Z"/></svg>
+        <span>HTTP / HTTPS</span><em class="nav-count" data-count="http">0</em>
+      </button>
+      <button class="nav-item" data-filter="ftp">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h5M11 16.5h5"/></svg>
+        <span>FTP</span><em class="nav-count" data-count="ftp">0</em>
+      </button>
+    </nav>
+
+    <div class="sidebar-bottom">
+      <div class="disk">
+        <div class="disk-head"><span>下载目录</span><span class="mono">D:\Downloads</span></div>
+        <div class="disk-bar"><i style="width:62%"></i></div>
+        <div class="disk-meta">已用 310 GB / 500 GB</div>
+      </div>
+      <button class="nav-item" id="themeToggle">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.2A8 8 0 1 1 9.8 4a6.4 6.4 0 0 0 10.2 10.2Z"/></svg>
+        <span>切换主题</span>
+      </button>
+      <button class="nav-item" id="settingsBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.2 12c0-.4 0-.8-.1-1.2l1.9-1.5-2-3.4-2.3 1a7.3 7.3 0 0 0-2-1.2L14.3 3h-4l-.4 2.6a7.3 7.3 0 0 0-2 1.2l-2.3-1-2 3.4 1.9 1.5c-.1.4-.1.8-.1 1.3s0 .8.1 1.2l-1.9 1.5 2 3.4 2.3-1a7.3 7.3 0 0 0 2 1.2l.4 2.6h4l.4-2.6a7.3 7.3 0 0 0 2-1.2l2.3 1 2-3.4-1.9-1.5c.1-.4.1-.8.1-1.3Z"/></svg>
+        <span>设置</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- 主区域 -->
+  <main class="main card">
+    <header class="topbar">
+      <div class="titles">
+        <h1 id="pageTitle">全部任务</h1>
+        <p class="muted" id="pageSummary">4 个任务 · 2 个下载中</p>
+      </div>
+
+      <div class="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+        <input id="searchInput" type="text" placeholder="搜索任务…" autocomplete="off" spellcheck="false" />
+        <kbd>Ctrl K</kbd>
+      </div>
+
+      <div class="live-speed">
+        <span class="live down">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v13m0 0 5-5m-5 5-5-5"/></svg>
+          <b id="topDown">0.0</b> MB/s
+        </span>
+        <span class="live up">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V6m0 0 5 5m-5-5-5 5"/></svg>
+          <b id="topUp">0.0</b> MB/s
+        </span>
+      </div>
+
+      <button class="btn primary" id="newTaskBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        新建任务
+      </button>
+    </header>
+
+    <section class="overview">
+      <div class="overview-card chart-card">
+        <div class="chart-head">
+          <div>
+            <p class="eyebrow">实时下载速度</p>
+            <div class="chart-value"><b id="chartSpeed">0.0</b><span>MB/s</span></div>
+          </div>
+          <div class="chart-legend"><i class="dot"></i>最近 60 秒</div>
+        </div>
+        <canvas id="speedChart"></canvas>
+      </div>
+
+      <div class="overview-card stats-card">
+        <div class="stat">
+          <span class="stat-label">活动连接</span>
+          <b id="statConns">0 / 128</b>
+          <div class="stat-bar"><i id="statConnsBar" style="width:0%"></i></div>
+        </div>
+        <div class="stat">
+          <span class="stat-label">今日已下载</span>
+          <b id="statToday">0 MB</b>
+        </div>
+        <div class="stat">
+          <span class="stat-label">已完成任务</span>
+          <b id="statDone">0</b>
+        </div>
+        <div class="stat">
+          <span class="stat-label">下载限速</span>
+          <b>不限制</b>
+        </div>
+      </div>
+    </section>
+
+    <div class="task-list-head">
+      <span>任务列表</span>
+      <div class="sort">
+        <button class="chip active" data-sort="time">添加时间</button>
+        <button class="chip" data-sort="progress">进度</button>
+      </div>
+    </div>
+
+    <section class="task-list" id="taskList" aria-live="polite"></section>
+  </main>
+
+  <!-- 右侧详情 -->
+  <aside class="detail card" id="detailPanel"></aside>
+</div>
+
+<!-- 新建任务弹窗 -->
+<div class="modal-backdrop" id="modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-head">
+      <div>
+        <h2 id="modalTitle">新建下载任务</h2>
+        <p class="muted">支持 HTTP / HTTPS / FTP / 磁力链接，可一次粘贴多条</p>
+      </div>
+      <button class="icon-btn close" id="closeModal" aria-label="关闭">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+
+    <textarea id="linksInput" placeholder="https://mirrors.example.com/ubuntu-24.04.iso&#10;magnet:?xt=urn:btih:9f2c...&dn=Big+Buck+Bunny&#10;ftp://mirror.example.com/fedora/...&#10;ftp://user:password@host/pub/file.iso" spellcheck="false"></textarea>
+    <div class="detect" id="detect"></div>
+
+    <div class="form-grid">
+      <div class="field">
+        <label class="field-label" for="savePath">保存位置</label>
+        <div class="input-with-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3.5 7.5c0-1.1.9-2 2-2h3.8l2 2h7.2c1.1 0 2 .9 2 2v8.5c0 1.1-.9 2-2 2h-13c-1.1 0-2-.9-2-2V7.5Z"/></svg>
+          <input id="savePath" type="text" value="D:\Downloads" spellcheck="false" />
+        </div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="threadsRange">线程数 <b id="threadsVal">16</b></label>
+        <input id="threadsRange" type="range" min="1" max="32" step="1" value="16" />
+      </div>
+    </div>
+
+    <div class="modal-foot">
+      <span class="hint">磁力自动解析元数据；FTP 凭据写成 ftp://用户名:密码@主机/路径</span>
+      <div class="foot-actions">
+        <button class="btn ghost" id="cancelBtn">取消</button>
+        <button class="btn primary" id="startBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10m0 0 4-4m-4 4-4-4"/><path d="M5 17v1.6c0 .8.6 1.4 1.4 1.4h11.2c.8 0 1.4-.6 1.4-1.4V17"/></svg>
+          开始下载
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
+
+<div class="rz rz-t" data-edge="top"></div>
+<div class="rz rz-b" data-edge="bottom"></div>
+<div class="rz rz-l" data-edge="left"></div>
+<div class="rz rz-r" data-edge="right"></div>
+<div class="rz rz-tl" data-edge="top-left"></div>
+<div class="rz rz-tr" data-edge="top-right"></div>
+<div class="rz rz-bl" data-edge="bottom-left"></div>
+<div class="rz rz-br" data-edge="bottom-right"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
