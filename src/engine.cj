@@ -120,12 +120,15 @@ public class DownloadEngine {
     private var startupResumeDone: Bool = false
     private var seq: Int64 = 0
 
-    // 设置：默认下载目录 / 全局限速（0 = 不限）/ 关闭按钮行为（ask / tray / exit）
+    // 设置：默认下载目录 / 全局限速（0 = 不限）/ 关闭按钮行为（ask / tray / exit）/ 开机启动 / 资源嗅探
     private let settingsFile: String
     private var downloadDir: String = "D:\\Downloads"
     private var limitMbps: Float64 = 0.0
     private var limitBytes: Int64 = 0
     private var closeAction: String = "ask"
+    private var autoStart: Bool = false
+    private var sniffOn: Bool = true
+    private var sniffExts: ArrayList<String> = defaultSniffExtensions()
     private let rateLock: Mutex = Mutex()
     private var rateStart: MonoTime = MonoTime.now()
     private var rateBytes: Int64 = 0
@@ -157,11 +160,42 @@ public class DownloadEngine {
             o.put("downloadDir", JsonString(this.downloadDir))
             o.put("limitMbps", JsonFloat(this.limitMbps))
             o.put("closeAction", JsonString(this.closeAction))
+            o.put("autoStart", JsonBool(this.autoStart))
+            o.put("sniffEnabled", JsonBool(this.sniffOn))
+            let exts = JsonArray()
+            for (e in this.sniffExts) {
+                exts.add(JsonString(e))
+            }
+            o.put("sniffExtensions", exts)
         }
         return o
     }
 
-    public func updateSettings(dir: String, limit: Float64, close: String): JsonValue {
+    public func autoStartEnabled(): Bool {
+        synchronized(this.lock) {
+            return this.autoStart
+        }
+    }
+
+    public func sniffEnabled(): Bool {
+        synchronized(this.lock) {
+            return this.sniffOn
+        }
+    }
+
+    public func sniffExtensionsList(): ArrayList<String> {
+        synchronized(this.lock) {
+            let copy = ArrayList<String>()
+            for (e in this.sniffExts) {
+                copy.add(e)
+            }
+            return copy
+        }
+    }
+
+    public func updateSettings(dir: String, limit: Float64, close: String,
+                               startWithWindows: Bool, sniffOn: Bool,
+                               extensions: ArrayList<String>): JsonValue {
         var mbps = limit
         if (mbps < 0.0) {
             mbps = 0.0
@@ -180,6 +214,9 @@ public class DownloadEngine {
             this.limitMbps = mbps
             this.limitBytes = Int64(mbps * 1000000.0)
             this.closeAction = action
+            this.autoStart = startWithWindows
+            this.sniffOn = sniffOn
+            this.sniffExts = normalizeSniffExtensions(extensions)
         }
         this.saveSettings()
         this.applyAria2Limit()
@@ -202,6 +239,24 @@ public class DownloadEngine {
             if (action == "ask" || action == "tray" || action == "exit") {
                 this.closeAction = action
             }
+            this.autoStart = jsonBool(o, "autoStart", false)
+            this.sniffOn = jsonBool(o, "sniffEnabled", true)
+            match (o.get("sniffExtensions")) {
+                case Some(v) =>
+                    match (v.kind()) {
+                        case JsonKind.JsArray =>
+                            let items = ArrayList<String>()
+                            for (item in v.asArray().getItems()) {
+                                match (item.kind()) {
+                                    case JsonKind.JsString => items.add(item.asString().getValue())
+                                    case _ => ()
+                                }
+                            }
+                            this.sniffExts = normalizeSniffExtensions(items)
+                        case _ => ()
+                    }
+                case None => ()
+            }
         } catch (e: Exception) {
         }
         this.limitBytes = Int64(this.limitMbps * 1000000.0)
@@ -213,6 +268,13 @@ public class DownloadEngine {
             o.put("downloadDir", JsonString(this.downloadDir))
             o.put("limitMbps", JsonFloat(this.limitMbps))
             o.put("closeAction", JsonString(this.closeAction))
+            o.put("autoStart", JsonBool(this.autoStart))
+            o.put("sniffEnabled", JsonBool(this.sniffOn))
+            let exts = JsonArray()
+            for (e in this.sniffExts) {
+                exts.add(JsonString(e))
+            }
+            o.put("sniffExtensions", exts)
         }
         try {
             let parent = Path(this.settingsFile).parent
@@ -1476,6 +1538,56 @@ func loadTask(o: JsonObject): Option<DownloadTask> {
     }
     t.lastBytes = t.downloaded
     return Some(t)
+}
+
+/** 资源嗅探默认文件格式池：常见音视频 / 压缩包 / 镜像 / 文档 / 安装包。 */
+func defaultSniffExtensions(): ArrayList<String> {
+    let out = ArrayList<String>()
+    let builtin = [
+        "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "mpg", "mpeg",
+        "mp3", "flac", "wav", "aac", "m4a", "ogg", "opus",
+        "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso", "img", "dmg",
+        "pdf", "epub", "mobi", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+        "apk", "exe", "msi", "msix", "appx", "deb", "rpm", "pkg", "bin",
+        "torrent", "crx", "xpi"
+    ]
+    for (e in builtin) {
+        out.add(e)
+    }
+    return out
+}
+
+/** 归一化扩展名：小写、去前导点、只保留字母数字、去重、最多 200 个。 */
+func normalizeSniffExtensions(input: ArrayList<String>): ArrayList<String> {
+    let out = ArrayList<String>()
+    let seen = HashSet<String>()
+    for (raw in input) {
+        var e = raw.trimAscii().toAsciiLower()
+        if (e.startsWith(".")) {
+            e = e[1..e.size]
+        }
+        if (e.size == 0 || e.size > 16) {
+            continue
+        }
+        var valid = true
+        for (b in e.toArray()) {
+            let isDigit = b >= 48u8 && b <= 57u8
+            let isLower = b >= 97u8 && b <= 122u8
+            if (!isDigit && !isLower) {
+                valid = false
+                break
+            }
+        }
+        if (!valid || seen.contains(e)) {
+            continue
+        }
+        seen.add(e)
+        out.add(e)
+        if (out.size >= 200) {
+            break
+        }
+    }
+    return out
 }
 
 func jsonString(o: JsonObject, key: String, fallback: String): String {

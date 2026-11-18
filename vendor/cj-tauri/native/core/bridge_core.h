@@ -402,6 +402,10 @@ void cj_core_hotkey_pressed(cj_host *h, const char *id);
    按句柄路由；前端事件名 tray:click 由仓颉侧 shellEventNameFor 映射——RFC-002 §5.5 既有约定）。 */
 void cj_core_tray_clicked(cj_host *h, const char *id);
 
+/* 资源嗅探：把子视图捕获到的网络请求 URL 经 on_shell 回投
+   （{"kind":"sniff","url":…}，前端事件名由 shellEventNameFor 映射）。 */
+void cj_core_sniff_url(cj_host *h, const char *url);
+
 /* 拖放落地（平台在 drag-data-received 里调）：uri_list 是 text/uri-list 原文
    （\r\n 或 \n 分隔，可含 file:// URI 与百分比编码）。
    core 负责解析：跳过注释行/空行、file:// 解码成路径（%XX 十六进制解码）、

@@ -888,6 +888,30 @@ void cj_core_tray_clicked(cj_host *h, const char *id) {
     h->on_shell(h, payload);
 }
 
+/* 资源嗅探：网络请求 URL 经 on_shell 回投（{"kind":"sniff","url":…}）。
+   URL 长度不设上限，转义缓冲按 6 倍分配。 */
+void cj_core_sniff_url(cj_host *h, const char *url) {
+    size_t cap;
+    char *esc;
+    char *payload;
+    if (!h || !url || !url[0] || !h->on_shell) {
+        return;
+    }
+    cap = strlen(url) * 6 + 1;
+    esc = (char *)malloc(cap);
+    payload = (char *)malloc(cap + 32);
+    if (!esc || !payload) {
+        free(esc);
+        free(payload);
+        return;
+    }
+    cj_json_escape_into(esc, cap, url);
+    snprintf(payload, cap + 32, "{\"kind\":\"sniff\",\"url\":\"%s\"}", esc);
+    h->on_shell(h, payload);
+    free(esc);
+    free(payload);
+}
+
 /* ===== 拖放落地（RFC-002 §5；URI 解析在 core，桩自检可测）===== */
 
 #define DROP_MAX_PATHS   32

@@ -9,6 +9,9 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const rand = (a, b) => a + Math.random() * (b - a);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+/* 构建时由 scripts/build-ui.js 替换为内嵌的 WAV data URI */
+const DING_SRC = '__DING_DATA_URI__';
+
 const STATUS_TEXT = { downloading: '下载中', paused: '已暂停', completed: '已完成', error: '出错' };
 const FILTER_TITLES = {
   all: '全部任务', downloading: '下载中', completed: '已完成', paused: '已暂停',
@@ -103,7 +106,7 @@ let tasks = [
   },
 ];
 
-const state = { filter: 'all', search: '', sort: 'time', selectedId: 't1' };
+const state = { page: 'tasks', filter: 'all', search: '', sort: 'time', selectedId: 't1' };
 const STATUS_FILTERS = new Set(['downloading', 'paused', 'completed']);
 
 let history = Array.from({ length: 60 }, (_, i) => 8.6 + Math.sin(i / 6) * 2.2 + Math.cos(i / 3.1) * 1.1 + Math.random() * 1.4);
@@ -112,7 +115,29 @@ let toastTimer = 0;
 
 let bridgeApi = null;
 let bridgeMode = false;
-let appSettings = { downloadDir: 'D:\\Downloads', limitMbps: 0, closeAction: 'ask' };
+
+const DEFAULT_SNIFF_EXTENSIONS = [
+  'mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v', 'mpg', 'mpeg',
+  'mp3', 'flac', 'wav', 'aac', 'm4a', 'ogg', 'opus',
+  'zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'iso', 'img', 'dmg',
+  'pdf', 'epub', 'mobi', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx',
+  'apk', 'exe', 'msi', 'msix', 'appx', 'deb', 'rpm', 'pkg', 'bin',
+  'torrent', 'crx', 'xpi',
+];
+
+let appSettings = {
+  downloadDir: 'D:\\Downloads',
+  limitMbps: 0,
+  closeAction: 'ask',
+  autoStart: false,
+  sniffEnabled: true,
+  sniffExtensions: DEFAULT_SNIFF_EXTENSIONS.slice(),
+};
+let sniffExtDraft = DEFAULT_SNIFF_EXTENSIONS.slice();
+let sniffItems = [];
+let sniffSeen = new Set();
+let sniffRunning = false;
+let sniffTimer = 0;
 let mockStarted = false;
 
 /* ---------- 格式化 ---------- */
@@ -257,6 +282,11 @@ function renderCounts() {
   });
 
   $('#pageTitle').textContent = FILTER_TITLES[state.filter] || '全部任务';
+  if (state.page === 'sniff') {
+    $('#pageTitle').textContent = '资源嗅探';
+    $('#pageSummary').textContent = '按文件格式池筛选网页资源';
+    return;
+  }
   const visible = filteredTasks().length;
   $('#pageSummary').textContent = `${visible} 个任务 · ${counts.downloading} 个下载中`;
 }
@@ -642,6 +672,20 @@ function toast(msg) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
 }
 
+let dingAudio = null;
+function playDing() {
+  if (!DING_SRC || DING_SRC.charAt(0) === '_') return;
+  try {
+    if (!dingAudio) {
+      dingAudio = new Audio(DING_SRC);
+      dingAudio.preload = 'auto';
+    }
+    dingAudio.currentTime = 0;
+    const p = dingAudio.play();
+    if (p && p.catch) p.catch(() => {});
+  } catch (e) {}
+}
+
 /* ---------- 新建任务 ---------- */
 function openModal() {
   $('#modal').hidden = false;
@@ -672,6 +716,11 @@ function applySettingsToForm() {
   $('#settingsDownloadDir').value = appSettings.downloadDir;
   $('#settingsLimit').value = appSettings.limitMbps > 0 ? appSettings.limitMbps : 0;
   $('#settingsCloseAction').value = appSettings.closeAction;
+  $('#settingsAutoStart').checked = !!appSettings.autoStart;
+  $('#settingsSniffEnabled').checked = appSettings.sniffEnabled !== false;
+  sniffExtDraft = appSettings.sniffExtensions.slice();
+  $('#sniffExtInput').value = '';
+  renderSniffExtChips();
 }
 
 function applySettingsToDefaults() {
@@ -688,6 +737,11 @@ async function loadSettings() {
       downloadDir: typeof res.downloadDir === 'string' && res.downloadDir ? res.downloadDir : appSettings.downloadDir,
       limitMbps: Number(res.limitMbps) || 0,
       closeAction: ['ask', 'tray', 'exit'].includes(res.closeAction) ? res.closeAction : 'ask',
+      autoStart: res.autoStart === true,
+      sniffEnabled: res.sniffEnabled !== false,
+      sniffExtensions: Array.isArray(res.sniffExtensions)
+        ? res.sniffExtensions.map(normalizeExtInput).filter((e) => /^[a-z0-9]{1,16}$/.test(e))
+        : appSettings.sniffExtensions,
     };
   }
   applySettingsToDefaults();
@@ -697,28 +751,46 @@ async function saveSettings() {
   const dir = $('#settingsDownloadDir').value.trim() || appSettings.downloadDir;
   const limit = Math.max(0, Number($('#settingsLimit').value) || 0);
   const closeAction = $('#settingsCloseAction').value;
+  const autoStart = $('#settingsAutoStart').checked;
+  const pendingExt = $('#sniffExtInput').value.trim();
+  if (pendingExt) {
+    addSniffExt(pendingExt);
+    $('#sniffExtInput').value = '';
+  }
+  const sniffEnabled = $('#settingsSniffEnabled').checked;
+  const sniffExtensions = sniffExtDraft.slice();
   let res = null;
   try {
     res = bridgeMode && bridgeApi
-      ? await bridgeApi.invoke('settings:set', { downloadDir: dir, limitMbps: limit, closeAction })
+      ? await bridgeApi.invoke('settings:set', {
+        downloadDir: dir, limitMbps: limit, closeAction, autoStart, sniffEnabled, sniffExtensions,
+      })
       : null;
   } catch (err) {
     toast('保存失败：' + (err && err.message ? err.message : err));
     return;
   }
+  let startApplied = true;
   if (res) {
     appSettings = {
       downloadDir: res.downloadDir || dir,
       limitMbps: Number(res.limitMbps) || 0,
       closeAction: res.closeAction || closeAction,
+      autoStart: res.autoStart === true,
+      sniffEnabled: res.sniffEnabled !== false,
+      sniffExtensions: Array.isArray(res.sniffExtensions)
+        ? res.sniffExtensions.map(normalizeExtInput).filter((e) => /^[a-z0-9]{1,16}$/.test(e))
+        : sniffExtensions,
     };
+    startApplied = appSettings.autoStart === autoStart;
   } else {
-    appSettings = { downloadDir: dir, limitMbps: limit, closeAction };
+    appSettings = { downloadDir: dir, limitMbps: limit, closeAction, autoStart, sniffEnabled, sniffExtensions };
   }
+  if (!appSettings.sniffEnabled) stopSniff();
   applySettingsToDefaults();
   closeSettings();
   syncLimitLabel();
-  toast('设置已保存');
+  toast(startApplied ? '设置已保存' : '设置已保存，但开机启动未能写入系统');
 }
 
 async function pickDownloadDir() {
@@ -731,6 +803,191 @@ async function pickDownloadDir() {
 function syncLimitLabel() {
   const el = $('#statLimit');
   if (el) el.textContent = appSettings.limitMbps > 0 ? `${appSettings.limitMbps} MB/s` : '不限制';
+}
+
+/* ---------- 资源嗅探 ---------- */
+function switchPage(page) {
+  state.page = page;
+  const sniff = page === 'sniff';
+  $('.overview').hidden = sniff;
+  $('.task-list-head').hidden = sniff;
+  $('#taskList').hidden = sniff;
+  $('#sniffPanel').hidden = !sniff;
+  $('#sniffNav').classList.toggle('active', sniff);
+  if (sniff) {
+    $$('.nav-item[data-filter]').forEach((b) => b.classList.remove('active'));
+  } else {
+    const btn = $$('.nav-item[data-filter]').find((b) => b.dataset.filter === state.filter);
+    if (btn) btn.classList.add('active');
+  }
+  renderCounts();
+}
+
+function setSniffStatus(text) {
+  $('#sniffStatus').textContent = text;
+}
+
+function updateSniffBadge() {
+  const el = $('#sniffCount');
+  el.textContent = String(sniffItems.length);
+  el.hidden = sniffItems.length === 0;
+}
+
+function sniffExtOf(raw) {
+  try {
+    const u = new URL(raw);
+    const name = decodeURIComponent((u.pathname.split('/').pop() || '').trim()) || 'resource';
+    const dot = name.lastIndexOf('.');
+    return { url: raw, name, host: u.host, ext: dot >= 0 ? name.slice(dot + 1).toLowerCase() : '' };
+  } catch (e) {
+    return null;
+  }
+}
+
+function onSniffResource(payload) {
+  if (!sniffRunning) return;
+  const url = payload && typeof payload === 'object' ? payload.url : '';
+  if (!url) return;
+  const info = sniffExtOf(url);
+  if (!info || !info.ext) return;
+  if (!appSettings.sniffExtensions.includes(info.ext)) return;
+  if (sniffSeen.has(url) || sniffItems.length >= 300) return;
+  sniffSeen.add(url);
+  sniffItems.push(info);
+  updateSniffBadge();
+  renderSniffResults();
+  setSniffStatus(`正在监听 · 已发现 ${sniffItems.length} 个资源`);
+}
+
+function renderSniffResults() {
+  const box = $('#sniffResults');
+  if (!sniffItems.length) {
+    box.innerHTML = '<div class="sniff-empty"><p>还没有嗅探到资源</p><small>资源格式可在「设置 → 资源嗅探」中调整</small></div>';
+    return;
+  }
+  box.innerHTML = sniffItems.map((it, i) => `
+    <div class="sniff-row">
+      <span class="sniff-ext">${esc(it.ext)}</span>
+      <div class="sniff-info">
+        <span class="sniff-name" title="${esc(it.name)}">${esc(it.name)}</span>
+        <span class="sniff-host" title="${esc(it.url)}">${esc(it.host)} · ${esc(it.url)}</span>
+      </div>
+      <button class="btn ghost" type="button" data-sniff-download="${i}">下载</button>
+    </div>`).join('');
+}
+
+async function startSniff() {
+  if (!appSettings.sniffEnabled) {
+    toast('资源嗅探已关闭，请先在设置中启用');
+    openSettings('sniff');
+    return;
+  }
+  if (!bridgeMode) {
+    toast('资源嗅探需要在桌面应用中使用');
+    return;
+  }
+  let raw = $('#sniffUrl').value.trim();
+  if (!raw) {
+    toast('请输入网页地址');
+    return;
+  }
+  if (!/^https?:\/\//i.test(raw)) raw = 'https://' + raw;
+
+  sniffItems = [];
+  sniffSeen.clear();
+  renderSniffResults();
+  updateSniffBadge();
+  setSniffStatus('正在加载页面…');
+  const btn = $('#sniffStartBtn');
+  btn.disabled = true;
+  btn.textContent = '加载中…';
+  try {
+    const res = await bridgeApi.invoke('sniff:start', { url: raw });
+    if (!res || res.ok !== true) {
+      const err = res && res.error;
+      if (err === 'disabled') {
+        toast('资源嗅探已关闭，请先在设置中启用');
+        openSettings('sniff');
+      } else if (err === 'invalid-url') {
+        toast('请输入有效的 HTTP / HTTPS 地址');
+      } else {
+        toast('无法启动嗅探，请稍后重试');
+      }
+      setSniffStatus('等待开始');
+      return;
+    }
+    sniffRunning = true;
+    $('#sniffUrl').value = raw;
+    $('#sniffStopBtn').hidden = false;
+    setSniffStatus(`正在监听 ${new URL(raw).host} · 已发现 0 个资源`);
+    clearTimeout(sniffTimer);
+    sniffTimer = setTimeout(() => {
+      if (sniffRunning && sniffItems.length === 0) {
+        setSniffStatus('页面已加载，暂未发现匹配资源；可更换地址或调整格式池');
+      }
+    }, 12000);
+  } catch (err) {
+    toast('嗅探失败：' + (err && err.message ? err.message : err));
+    setSniffStatus('等待开始');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '开始嗅探';
+  }
+}
+
+async function stopSniff() {
+  if (!sniffRunning) return;
+  sniffRunning = false;
+  clearTimeout(sniffTimer);
+  $('#sniffStopBtn').hidden = true;
+  try {
+    if (bridgeMode) await bridgeApi.invoke('sniff:stop');
+  } catch (e) {}
+  setSniffStatus(`已停止 · 共发现 ${sniffItems.length} 个资源`);
+}
+
+function downloadSniffed(urls) {
+  const list = urls.filter(Boolean);
+  if (!list.length) {
+    toast('没有可下载的资源');
+    return;
+  }
+  $('#linksInput').value = list.join('\n');
+  updateDetect();
+  openModal();
+}
+
+function normalizeExtInput(raw) {
+  return String(raw).trim().toLowerCase().replace(/^\.+/, '');
+}
+
+function addSniffExt(raw) {
+  const e = normalizeExtInput(raw);
+  if (!/^[a-z0-9]{1,16}$/.test(e)) {
+    toast('扩展名只能包含字母和数字，长度 1-16');
+    return false;
+  }
+  if (sniffExtDraft.includes(e)) {
+    toast('该格式已在资源池中');
+    return false;
+  }
+  if (sniffExtDraft.length >= 200) {
+    toast('格式数量已达上限（200）');
+    return false;
+  }
+  sniffExtDraft.push(e);
+  renderSniffExtChips();
+  return true;
+}
+
+function renderSniffExtChips() {
+  const box = $('#sniffExtChips');
+  if (!sniffExtDraft.length) {
+    box.innerHTML = '<span class="muted">未配置格式，嗅探将不会返回结果</span>';
+    return;
+  }
+  box.innerHTML = sniffExtDraft.map((e) => `
+    <span class="ext-chip">${esc(e)}<button type="button" data-ext-remove="${esc(e)}" aria-label="移除 ${esc(e)}">×</button></span>`).join('');
 }
 
 function requestClose() {
@@ -842,6 +1099,7 @@ async function submitNewTasks() {
       $('#linksInput').value = '';
       updateDetect();
       applySnapshot(snap);
+      if (state.page === 'sniff') switchPage('tasks');
       toast(`已添加 ${items.length} 个任务`);
     } catch (err) {
       toast('添加失败：' + (err && err.message ? err.message : err));
@@ -960,11 +1218,54 @@ function bindEvents() {
   bindWindowChrome();
   $$('.nav-item[data-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      switchPage('tasks');
       state.filter = btn.dataset.filter;
       $$('.nav-item[data-filter]').forEach((b) => b.classList.toggle('active', b === btn));
       renderList();
       renderCounts();
     });
+  });
+
+  $('#sniffNav').addEventListener('click', () => switchPage('sniff'));
+  $('#sniffStartBtn').addEventListener('click', startSniff);
+  $('#sniffStopBtn').addEventListener('click', stopSniff);
+  $('#sniffClearBtn').addEventListener('click', () => {
+    sniffItems = [];
+    sniffSeen.clear();
+    renderSniffResults();
+    updateSniffBadge();
+    setSniffStatus(sniffRunning ? '正在监听 · 已发现 0 个资源' : '等待开始');
+  });
+  $('#sniffDownloadAll').addEventListener('click', () => downloadSniffed(sniffItems.map((it) => it.url)));
+  $('#sniffResults').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-sniff-download]');
+    if (!btn) return;
+    const item = sniffItems[Number(btn.dataset.sniffDownload)];
+    if (item) downloadSniffed([item.url]);
+  });
+
+  $('#sniffExtAdd').addEventListener('click', () => {
+    const input = $('#sniffExtInput');
+    if (input.value.trim() && addSniffExt(input.value)) input.value = '';
+  });
+  $('#sniffExtInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ',') {
+      e.preventDefault();
+      if ($('#sniffExtInput').value.trim() && addSniffExt($('#sniffExtInput').value)) {
+        $('#sniffExtInput').value = '';
+      }
+    }
+  });
+  $('#sniffExtChips').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-ext-remove]');
+    if (!btn) return;
+    sniffExtDraft = sniffExtDraft.filter((x) => x !== btn.dataset.extRemove);
+    renderSniffExtChips();
+  });
+  $('#sniffExtReset').addEventListener('click', () => {
+    sniffExtDraft = DEFAULT_SNIFF_EXTENSIONS.slice();
+    renderSniffExtChips();
+    toast('已恢复默认格式池，保存后生效');
   });
 
   $('#searchInput').addEventListener('input', (e) => {
@@ -1071,11 +1372,26 @@ function mergeTasks(next) {
   merged.forEach((t) => tasks.push(t));
 }
 
+function notifyCompleted(list) {
+  const names = list.map((t) => t.name);
+  const body = names.length === 1 ? names[0] : `${names[0]} 等 ${names.length} 个任务`;
+  playDing();
+  if (bridgeMode) {
+    windowInvoke('app:completed', { title: '下载完成', body });
+  }
+  toast(`下载完成：${body}`);
+}
+
 function applySnapshot(payload) {
   const next = payload && Array.isArray(payload.tasks) ? payload.tasks : [];
+  const prevStatus = new Map(tasks.map((t) => [t.id, t.status]));
   const prevSig = tasks.map((t) => `${t.id}:${t.status}`).join('|');
   mergeTasks(next);
   const nextSig = tasks.map((t) => `${t.id}:${t.status}`).join('|');
+  const completedNow = tasks.filter((t) => {
+    const before = prevStatus.get(t.id);
+    return t.status === 'completed' && before !== undefined && before !== 'completed';
+  });
 
   if (state.selectedId && !tasks.some((t) => t.id === state.selectedId)) {
     state.selectedId = tasks.length ? tasks[0].id : null;
@@ -1089,6 +1405,7 @@ function applySnapshot(payload) {
   }
   renderCounts();
   updateGlobals();
+  if (completedNow.length) notifyCompleted(completedNow);
 
   const down = tasks.filter((t) => t.status === 'downloading').reduce((s, t) => s + t.speed, 0);
   history.push(down);
@@ -1120,6 +1437,11 @@ function initBridge() {
       } catch (err) {
         console.warn('listen tray:click failed', err);
       }
+      try {
+        bridgeApi.listen('sniff:resource', onSniffResource);
+      } catch (err) {
+        console.warn('listen sniff:resource failed', err);
+      }
       loadSettings().then(syncLimitLabel);
       bridgeApi.invoke('tasks:list', {})
         .then((snap) => applySnapshot(snap))
@@ -1142,6 +1464,8 @@ function init() {
   renderList();
   renderCounts();
   renderDetail();
+  renderSniffResults();
+  renderSniffExtChips();
   updateGlobals();
   drawChart();
   if (location.hash === '#new') openModal();

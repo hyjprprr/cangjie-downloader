@@ -1139,6 +1139,147 @@ input[type="range"]::-moz-range-thumb {
 }
 .settings-inline { display: flex; align-items: center; gap: 9px; }
 .settings-inline .btn { flex: none; height: 36px; }
+label.settings-switch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 7px;
+  font-size: 12.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+.settings-switch input { position: absolute; width: 0; height: 0; opacity: 0; }
+.switch-track {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card-2);
+  transition: background 0.15s, border-color 0.15s;
+}
+.switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.15s, background 0.15s;
+}
+.settings-switch input:checked + .switch-track {
+  background: var(--accent-soft);
+  border-color: rgba(91, 140, 255, 0.55);
+}
+.settings-switch input:checked + .switch-track::after {
+  transform: translateX(16px);
+  background: var(--accent);
+}
+.settings-switch input:focus-visible + .switch-track {
+  box-shadow: 0 0 0 3px rgba(91, 140, 255, 0.25);
+}
+
+/* ============ 资源嗅探 ============ */
+.sniff-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 2px 14px 16px;
+  scrollbar-gutter: stable;
+}
+.sniff-hero h2 { margin: 3px 0 5px; font-size: 17px; }
+.sniff-hero p { margin: 0; font-size: 11.5px; }
+.sniff-bar { display: flex; gap: 9px; }
+.sniff-url-input { flex: 1; height: 40px; font-family: inherit; font-size: 12.5px; }
+.sniff-bar .btn { flex: none; height: 40px; }
+.sniff-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.sniff-actions { display: flex; gap: 7px; }
+.sniff-results { display: flex; flex-direction: column; gap: 7px; }
+.sniff-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card-2);
+}
+.sniff-ext {
+  flex: none;
+  min-width: 44px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-align: center;
+  text-transform: uppercase;
+}
+.sniff-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sniff-name {
+  font-size: 12.5px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sniff-host {
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sniff-row .btn { flex: none; height: 32px; padding: 0 12px; font-size: 11.5px; }
+.sniff-empty {
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  padding: 42px 16px;
+  text-align: center;
+  color: var(--muted);
+}
+.sniff-empty p { margin: 0 0 6px; font-size: 13px; color: var(--text); }
+.sniff-empty small { font-size: 11px; }
+.ext-editor { display: flex; flex-direction: column; gap: 9px; }
+.ext-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 22px; }
+.ext-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--card-2);
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-size: 10.5px;
+  color: var(--text);
+}
+.ext-chip button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+.ext-chip button:hover { color: #ff6b6b; }
 .text-input, .select-input {
   width: 100%;
   height: 36px;

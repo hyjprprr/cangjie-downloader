@@ -6,6 +6,8 @@ import stdx.encoding.json.*
 import std.collection.*
 import std.env.*
 import std.fs.*
+import std.process.*
+import std.sync.*
 
 public class ListTasksCommand <: CommandHandler {
     private let engine: DownloadEngine
@@ -154,7 +156,12 @@ public class SettingsSetCommand <: CommandHandler {
         let dir = argString(args, "downloadDir", this.engine.defaultDownloadDir())
         let limit = argFloat(args, "limitMbps", 0.0)
         let closeAction = argString(args, "closeAction", "ask")
-        return this.engine.updateSettings(dir, limit, closeAction)
+        let autoStart = argBool(args, "autoStart", this.engine.autoStartEnabled())
+        let applied = applyAutoStart(autoStart)
+        let effective = if (applied) { autoStart } else { this.engine.autoStartEnabled() }
+        let sniffEnabled = argBool(args, "sniffEnabled", this.engine.sniffEnabled())
+        let extensions = argStringList(args, "sniffExtensions", this.engine.sniffExtensionsList())
+        return this.engine.updateSettings(dir, limit, closeAction, effective, sniffEnabled, extensions)
     }
 }
 
@@ -195,6 +202,26 @@ public class AppQuitCommand <: CommandHandler {
     }
 }
 
+/** 下载完成：发送系统通知（提示音由前端在收到通知前播放）。 */
+public class TaskCompletedCommand <: CommandHandler {
+    private let host: WebViewHost
+
+    public init(host: WebViewHost) {
+        this.host = host
+    }
+
+    public func handle(cmd: String, args: JsonObject, ipc: IpcContext): JsonValue {
+        let _ = cmd
+        let _ = ipc
+        let title = argString(args, "title", "下载完成")
+        let body = argString(args, "body", "")
+        if (body.size > 0) {
+            let _ = this.host.notify(title, body)
+        }
+        return JsonBool(true)
+    }
+}
+
 /** 单文件包把 ico 释放到运行目录后经环境变量注入，开发/目录式构建仍读 assets。 */
 func iconPath(): String {
     match (getVariable("CJDL_ICON")) {
@@ -217,11 +244,177 @@ func trayIconPath(): String {
     }
 }
 
+const AUTO_START_KEY: String = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+const AUTO_START_NAME: String = "CangjieDL"
+const BACKGROUND_ARG: String = "--background"
+
+/** 开机启动项带此参数：不显示主窗口，只保留通知区域图标。 */
+func startInBackground(): Bool {
+    for (arg in getCommandLine()) {
+        if (arg == BACKGROUND_ARG) {
+            return true
+        }
+    }
+    return false
+}
+
+@When[os == "Windows"]
+func autoStartCommand(): String {
+    return "\"" + getCommand() + "\" " + BACKGROUND_ARG
+}
+
+@When[os == "Windows"]
+func autoStartRegistered(): Bool {
+    try {
+        return execute("reg", ["query", AUTO_START_KEY, "/v", AUTO_START_NAME]) == 0
+    } catch (e: Exception) {
+        return false
+    }
+}
+
+@When[os == "Windows"]
+func applyAutoStart(enabled: Bool): Bool {
+    try {
+        if (enabled) {
+            let args = ["add", AUTO_START_KEY, "/v", AUTO_START_NAME, "/t", "REG_SZ",
+                        "/d", autoStartCommand(), "/f"]
+            return execute("reg", args) == 0
+        }
+        let code = execute("reg", ["delete", AUTO_START_KEY, "/v", AUTO_START_NAME, "/f"])
+        return code == 0 || !autoStartRegistered()
+    } catch (e: Exception) {
+        return false
+    }
+}
+
+@When[os != "Windows"]
+func applyAutoStart(enabled: Bool): Bool {
+    let _ = enabled
+    return false
+}
+
+/** 资源嗅探：用一个隐藏的内嵌视图加载页面，网络请求经桥回投到前端筛选。 */
+public class SniffController {
+    private let host: WebViewHost
+    private var viewId: Int64 = 0
+    private let lock = Mutex()
+
+    public init(host: WebViewHost) {
+        this.host = host
+    }
+
+    public func start(url: String): Bool {
+        synchronized(this.lock) {
+            this.stopLocked()
+            // 放到屏幕外且不可见：只借它的网络栈和脚本引擎，不展示页面
+            let id = this.host.createEmbeddedView(url, -12000, -12000, 1200, 800)
+            if (id <= 0) {
+                return false
+            }
+            this.viewId = id
+            this.host.setEmbeddedViewVisible(id, false)
+            return true
+        }
+    }
+
+    public func stop(): Unit {
+        synchronized(this.lock) {
+            this.stopLocked()
+        }
+    }
+
+    private func stopLocked(): Unit {
+        if (this.viewId > 0) {
+            this.host.destroyEmbeddedView(this.viewId)
+            this.viewId = 0
+        }
+    }
+}
+
+public class SniffStartCommand <: CommandHandler {
+    private let engine: DownloadEngine
+    private let sniffer: SniffController
+
+    public init(engine: DownloadEngine, sniffer: SniffController) {
+        this.engine = engine
+        this.sniffer = sniffer
+    }
+
+    public func handle(cmd: String, args: JsonObject, ipc: IpcContext): JsonValue {
+        let _ = cmd
+        let _ = ipc
+        let out = JsonObject()
+        if (!this.engine.sniffEnabled()) {
+            out.put("ok", JsonBool(false))
+            out.put("error", JsonString("disabled"))
+            return out
+        }
+        let url = argString(args, "url", "")
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            out.put("ok", JsonBool(false))
+            out.put("error", JsonString("invalid-url"))
+            return out
+        }
+        let started = this.sniffer.start(url)
+        out.put("ok", JsonBool(started))
+        if (!started) {
+            out.put("error", JsonString("view-unavailable"))
+        }
+        return out
+    }
+}
+
+public class SniffStopCommand <: CommandHandler {
+    private let sniffer: SniffController
+
+    public init(sniffer: SniffController) {
+        this.sniffer = sniffer
+    }
+
+    public func handle(cmd: String, args: JsonObject, ipc: IpcContext): JsonValue {
+        let _ = cmd
+        let _ = args
+        let _ = ipc
+        this.sniffer.stop()
+        return JsonBool(true)
+    }
+}
+
 func argString(args: JsonObject, key: String, fallback: String): String {
     match (args.get(key)) {
         case Some(v) =>
             match (v.kind()) {
                 case JsonKind.JsString => return v.asString().getValue()
+                case _ => return fallback
+            }
+        case None => return fallback
+    }
+}
+
+func argStringList(args: JsonObject, key: String, fallback: ArrayList<String>): ArrayList<String> {
+    match (args.get(key)) {
+        case Some(v) =>
+            match (v.kind()) {
+                case JsonKind.JsArray =>
+                    let out = ArrayList<String>()
+                    for (item in v.asArray().getItems()) {
+                        match (item.kind()) {
+                            case JsonKind.JsString => out.add(item.asString().getValue())
+                            case _ => ()
+                        }
+                    }
+                    return out
+                case _ => return fallback
+            }
+        case None => return fallback
+    }
+}
+
+func argBool(args: JsonObject, key: String, fallback: Bool): Bool {
+    match (args.get(key)) {
+        case Some(v) =>
+            match (v.kind()) {
+                case JsonKind.JsBool => return v.asBool().getValue()
                 case _ => return fallback
             }
         case None => return fallback
@@ -266,6 +459,11 @@ func argIntClamped(args: JsonObject, key: String, fallback: Int64, min: Int64, m
  */
 public func build(): AppSpec {
     let engine = DownloadEngine()
+    let background = startInBackground()
+    // 开机启动项里记录的是 exe 绝对路径；exe 被移动后下次启动时自动校正
+    if (engine.autoStartEnabled()) {
+        let _ = applyAutoStart(true)
+    }
     return AppSpec()
         .plugin(ShellPlugin())
         .window(WindowConfig("仓颉下载器 · CangjieDL", 1400, 880))
@@ -281,6 +479,7 @@ public func build(): AppSpec {
                 case Some(host) =>
                     // launcher 的 WindowConfig 在 build() 之后覆盖，无边框与图标必须在装配期单独注入
                     host.setWindowIcon(iconPath())
+                    setVariable("CJDL_ICON", trayIconPath())
                     host.setFrameless(true)
                     app.register("window:drag", WindowCommand(host, "drag"))
                     app.register("window:resize", WindowCommand(host, "resize"))
@@ -291,7 +490,11 @@ public func build(): AppSpec {
                     app.register("window:hide", WindowCommand(host, "hide"))
                     app.register("window:state", WindowCommand(host, "state"))
                     app.register("settings:pickDir", PickFolderCommand(host))
+                    let sniffer = SniffController(host)
+                    app.register("sniff:start", SniffStartCommand(engine, sniffer))
+                    app.register("sniff:stop", SniffStopCommand(sniffer))
                     app.register("app:quit", AppQuitCommand(app, engine))
+                    app.register("app:completed", TaskCompletedCommand(host))
 
                     // 关闭按钮最小化到托盘后，用户通过托盘菜单恢复或退出
                     let trayItems = ArrayList<MenuItem>()
@@ -299,6 +502,9 @@ public func build(): AppSpec {
                     trayItems.add(MenuItem.separator())
                     trayItems.add(MenuItem.normal("quit", "退出"))
                     host.setTray(TrayModel(trayIconPath(), "仓颉下载器 · CangjieDL", trayItems).toWire())
+                    if (background) {
+                        host.setWindowVisible(false)
+                    }
                 case None => ()
             }
         })

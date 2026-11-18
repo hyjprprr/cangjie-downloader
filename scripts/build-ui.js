@@ -10,7 +10,16 @@ const outFile = path.join(outDir, 'index.html');
 
 let html = fs.readFileSync(path.join(src, 'index.html'), 'utf8');
 const css = fs.readFileSync(path.join(src, 'styles.css'), 'utf8');
-const js = fs.readFileSync(path.join(src, 'app.js'), 'utf8');
+let js = fs.readFileSync(path.join(src, 'app.js'), 'utf8');
+
+const dingFile = path.join(root, 'assets', 'sounds', 'download-complete.wav');
+const dingUri = fs.existsSync(dingFile)
+  ? 'data:audio/wav;base64,' + fs.readFileSync(dingFile).toString('base64')
+  : '';
+js = js.replace('__DING_DATA_URI__', () => dingUri);
+if (js.includes('__DING_DATA_URI__')) {
+  throw new Error('内联失败：音效占位符未被替换');
+}
 
 if (js.includes('</script>')) {
   throw new Error('app.js 内含 </script>，无法安全内联');

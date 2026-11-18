@@ -72,6 +72,18 @@ typedef struct nav_handler {
     cj_host *h;
 } nav_handler;
 
+/* 资源嗅探：只挂在内嵌视图上，观察 WebResourceRequested 并把 URL 回投仓颉侧。
+   引用计数恒 1（随宿主存续），与其它 handler 同一套手工 COM 写法。 */
+typedef struct sniff_handler {
+    ICoreWebView2WebResourceRequestedEventHandler iface;
+    cj_host *h;
+} sniff_handler;
+
+/* 嗅探页自动触发的下载一律取消：后台加载的页面不应该往磁盘写文件 */
+typedef struct sniff_dl_handler {
+    ICoreWebView2DownloadStartingEventHandler iface;
+} sniff_dl_handler;
+
 /* ===== 菜单栏（RFC-002 §5.4 / §5.5）=====
    core 把线路文本交下来，本文件翻译成 Win32 菜单栏。菜单栏是**每窗口**资源（HMENU 挂在窗口上），
    建 / 换 / 改都必须在 UI 线程上做——跨线程调用一律 PostMessage 到宿主线程。 */
@@ -129,7 +141,12 @@ typedef struct view_slot {
     RECT bounds;               /* 主窗口客户区里的逻辑坐标（WebView2 的 Bounds 单位就是 DIP）*/
     char *pending_url;         /* UTF-8 待导航地址：controller 就绪后转换并 Navigate，随后释放 */
     ctrl_handler handler;      /* 每视图一个回调对象（引用计数恒 1，随宿主存续）*/
+    sniff_handler sniff;       /* 网络请求观察（只对本视图注册一次）*/
+    sniff_dl_handler sniff_dl;
+    int sniff_attached;
 } view_slot;
+
+static void sniff_attach(cj_host *h, view_slot *vs, ICoreWebView2 *wv);
 
 /* 跨线程投递的一条意图；url 由 UI 线程释放。 */
 typedef struct view_op {
@@ -429,6 +446,7 @@ static void view_close(plat_host *p, view_slot *vs) {
     vs->visible = 0;
     vs->opening = 0;
     vs->want_visible = 0;
+    vs->sniff_attached = 0;
 }
 
 /* ===== 内嵌视图的载体子窗口 =====
@@ -535,6 +553,7 @@ static HRESULT view_ctrl_completed(ctrl_handler *self, HRESULT errorCode,
     vs->visible = vs->want_visible;
 
     if (vs->webview) {
+        sniff_attach(h, vs, vs->webview);
         ICoreWebView2Settings *settings = NULL;
         if (SUCCEEDED(vs->webview->lpVtbl->get_Settings(vs->webview, &settings)) && settings) {
             settings->lpVtbl->put_IsStatusBarEnabled(settings, FALSE);
@@ -724,9 +743,12 @@ static HRESULT STDMETHODCALLTYPE ctrl_Invoke(
         return S_OK;
     }
 
-    /* 先让父窗口可见，再摆放 WebView：不可见的父窗口会挂起渲染 */
-    ShowWindow(p->hwnd, SW_SHOW);
-    UpdateWindow(p->hwnd);
+    /* 先让父窗口可见，再摆放 WebView：不可见的父窗口会挂起渲染。
+       但调用方显式要求隐藏启动（开机自启的托盘后台）时保持隐藏，页面仍会加载。 */
+    if (h->win_visible) {
+        ShowWindow(p->hwnd, SW_SHOW);
+        UpdateWindow(p->hwnd);
+    }
 
     GetClientRect(p->hwnd, &rc);
     result->lpVtbl->put_Bounds(result, rc);
@@ -880,6 +902,111 @@ static HRESULT STDMETHODCALLTYPE nav_Invoke(
 static ICoreWebView2NavigationCompletedEventHandlerVtbl g_nav_vtbl = {
     nav_QueryInterface, nav_AddRef, nav_Release, nav_Invoke
 };
+
+/* ===== 资源嗅探（内嵌视图的网络请求观察）===== */
+
+static HRESULT STDMETHODCALLTYPE sniff_QueryInterface(
+        ICoreWebView2WebResourceRequestedEventHandler *This, REFIID riid, void **ppvObject) {
+    if (ppvObject) *ppvObject = This;
+    return S_OK;
+}
+
+static ULONG STDMETHODCALLTYPE sniff_AddRef(
+        ICoreWebView2WebResourceRequestedEventHandler *This) {
+    return 1;
+}
+
+static ULONG STDMETHODCALLTYPE sniff_Release(
+        ICoreWebView2WebResourceRequestedEventHandler *This) {
+    return 1;
+}
+
+static HRESULT STDMETHODCALLTYPE sniff_Invoke(
+        ICoreWebView2WebResourceRequestedEventHandler *This,
+        ICoreWebView2 *sender, ICoreWebView2WebResourceRequestedEventArgs *args) {
+    sniff_handler *self = (sniff_handler *)This;
+    ICoreWebView2WebResourceRequest *req = NULL;
+    LPWSTR uri = NULL;
+    if (!self || !self->h || !args) {
+        return S_OK;
+    }
+    if (FAILED(args->lpVtbl->get_Request(args, &req)) || !req) {
+        return S_OK;
+    }
+    if (SUCCEEDED(req->lpVtbl->get_Uri(req, &uri)) && uri) {
+        char *utf8 = wide_to_utf8(uri);
+        CoTaskMemFree(uri);
+        if (utf8) {
+            if (strncmp(utf8, "http://", 7) == 0 || strncmp(utf8, "https://", 8) == 0) {
+                cj_core_sniff_url(self->h, utf8);
+            }
+            free(utf8);
+        }
+    }
+    req->lpVtbl->Release(req);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE sniff_dl_QueryInterface(
+        ICoreWebView2DownloadStartingEventHandler *This, REFIID riid, void **ppvObject) {
+    if (ppvObject) *ppvObject = This;
+    return S_OK;
+}
+
+static ULONG STDMETHODCALLTYPE sniff_dl_AddRef(
+        ICoreWebView2DownloadStartingEventHandler *This) {
+    return 1;
+}
+
+static ULONG STDMETHODCALLTYPE sniff_dl_Release(
+        ICoreWebView2DownloadStartingEventHandler *This) {
+    return 1;
+}
+
+static HRESULT STDMETHODCALLTYPE sniff_dl_Invoke(
+        ICoreWebView2DownloadStartingEventHandler *This,
+        ICoreWebView2 *sender, ICoreWebView2DownloadStartingEventArgs *args) {
+    if (args) {
+        args->lpVtbl->put_Cancel(args, TRUE);
+        fprintf(stderr, "[cj-bridge] sniff view blocked an automatic download\n");
+    }
+    return S_OK;
+}
+
+static ICoreWebView2DownloadStartingEventHandlerVtbl g_sniff_dl_vtbl = {
+    sniff_dl_QueryInterface, sniff_dl_AddRef, sniff_dl_Release, sniff_dl_Invoke
+};
+
+static ICoreWebView2WebResourceRequestedEventHandlerVtbl g_sniff_vtbl = {
+    sniff_QueryInterface, sniff_AddRef, sniff_Release, sniff_Invoke
+};
+
+static void sniff_attach(cj_host *h, view_slot *vs, ICoreWebView2 *wv) {
+    EventRegistrationToken token;
+    ICoreWebView2_8 *wv8 = NULL;
+    ICoreWebView2_4 *wv4 = NULL;
+    if (!h || !vs || !wv || vs->sniff_attached) {
+        return;
+    }
+    vs->sniff.h = h;
+    vs->sniff.iface.lpVtbl = &g_sniff_vtbl;
+    vs->sniff_attached = 1;
+    /* 后台页面不许出声 */
+    if (SUCCEEDED(wv->lpVtbl->QueryInterface(wv, &IID_ICoreWebView2_8, (void **)&wv8)) && wv8) {
+        wv8->lpVtbl->put_IsMuted(wv8, TRUE);
+        wv8->lpVtbl->Release(wv8);
+    }
+    /* 后台页面自动触发的下载直接取消 */
+    if (SUCCEEDED(wv->lpVtbl->QueryInterface(wv, &IID_ICoreWebView2_4, (void **)&wv4)) && wv4) {
+        vs->sniff_dl.iface.lpVtbl = &g_sniff_dl_vtbl;
+        wv4->lpVtbl->add_DownloadStarting(wv4, &vs->sniff_dl.iface, &token);
+        wv4->lpVtbl->Release(wv4);
+    }
+    wv->lpVtbl->AddWebResourceRequestedFilter(
+        wv, L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+    wv->lpVtbl->add_WebResourceRequested(wv, &vs->sniff.iface, &token);
+    fprintf(stderr, "[cj-bridge] sniff attached to embedded view\n");
+}
 
 /* ===== 原生对话框（原生弹窗部分；状态机在 core）===== */
 
@@ -1628,15 +1755,31 @@ static void toast_xml_escape(const char *s, char *buf, size_t cap) {
     buf[o] = '\0';
 }
 
+/* PowerShell 单引号字符串转义（' -> ''），供注册表 IconUri 使用 */
+static void toast_sql_escape(const char *s, char *buf, size_t cap) {
+    size_t o = 0, i;
+    for (i = 0; s[i] && o + 2 < cap; i++) {
+        if (s[i] == '\'') {
+            buf[o++] = '\'';
+            buf[o++] = '\'';
+        } else {
+            buf[o++] = s[i];
+        }
+    }
+    buf[o] = '\0';
+}
+
 int cj_plat_notification_notify(cj_host *h, const char *title, const char *body,
                                 char *err, int err_len) {
     char t_esc[1024];
     char b_esc[16384];
+    char icon_esc[2048];
     char *script;      /* UTF-8 PowerShell 脚本 */
     char *b64;         /* -EncodedCommand 载荷 */
     unsigned char *u16;
     size_t n16 = 0, slen, i;
     wchar_t *cmdline;
+    wchar_t icon_w[2048];
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     BOOL ok;
@@ -1645,14 +1788,33 @@ int cj_plat_notification_notify(cj_host *h, const char *title, const char *body,
     toast_xml_escape(title ? title : "", t_esc, sizeof(t_esc));
     toast_xml_escape(body ? body : "", b_esc, sizeof(b_esc));
 
-    slen = strlen(t_esc) + strlen(b_esc) + 512;
+    {
+        DWORD n = GetEnvironmentVariableW(L"CJDL_ICON", icon_w, 2048);
+        if (n == 0 || n >= 2048) {
+            n = GetModuleFileNameW(NULL, icon_w, 2048);
+            if (n == 0 || n >= 2048) icon_w[0] = 0;
+        }
+        char *icon_u8 = wide_to_utf8(icon_w);
+        if (icon_u8) {
+            toast_sql_escape(icon_u8, icon_esc, sizeof(icon_esc));
+            free(icon_u8);
+        } else {
+            icon_esc[0] = 0;
+        }
+    }
+
+    slen = strlen(t_esc) + strlen(b_esc) + strlen(icon_esc) + 4096;
     script = (char *)malloc(slen);
     if (!script) {
         if (err && err_len > 0) serial_err(err, err_len, "%s", "notification: out of memory");
         return -3;
     }
     snprintf(script, slen,
-             "$a='{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';"
+             "$k='HKCU:\\Software\\Classes\\AppUserModelId\\com.cjdl.downloader';"
+             "New-Item -Path $k -Force|Out-Null;"
+             "Set-ItemProperty -Path $k -Name DisplayName -Value '仓颉下载器';"
+             "Set-ItemProperty -Path $k -Name IconUri -Value '%s';"
+             "$a='com.cjdl.downloader';"
              "[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,"
              "ContentType=WindowsRuntime]>$null;"
              "$t=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent("
@@ -1660,9 +1822,12 @@ int cj_plat_notification_notify(cj_host *h, const char *title, const char *body,
              "$x=$t.GetElementsByTagName('text');"
              "$x.Item(0).AppendChild($t.CreateTextNode('%s'))|Out-Null;"
              "$x.Item(1).AppendChild($t.CreateTextNode('%s'))|Out-Null;"
+             "$t.DocumentElement.SetAttribute('duration','short');"
+             "$au=$t.CreateElement('audio');$au.SetAttribute('silent','true');"
+             "$t.DocumentElement.AppendChild($au)|Out-Null;"
              "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($a)"
              ".Show([Windows.UI.Notifications.ToastNotification]::new($t))",
-             t_esc, b_esc);
+             icon_esc, t_esc, b_esc);
 
     /* UTF-8 → UTF-16LE → base64（-EncodedCommand 的口径） */
     u16 = (unsigned char *)malloc((slen + 1) * 2);
@@ -2460,7 +2625,7 @@ static DWORD WINAPI host_thread_main(LPVOID param) {
             if (udf8) free(udf8);
         }
         SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                                L"--disk-cache-size=33554432");
+                                L"--disk-cache-size=33554432 --autoplay-policy=no-user-gesture-required");
         fprintf(stderr, "[cj-bridge] window created, requesting WebView2 environment\n");
         log_hr("CreateCoreWebView2EnvironmentWithOptions",
                create_env(NULL, udf_arg, NULL, &p->env.iface));

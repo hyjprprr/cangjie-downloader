@@ -93,6 +93,12 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h5M11 16.5h5"/></svg>
         <span>FTP</span><em class="nav-count" data-count="ftp">0</em>
       </button>
+
+      <p class="nav-label">工具</p>
+      <button class="nav-item" id="sniffNav">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="2.6"/><path d="M12 3.2a8.8 8.8 0 0 1 8.8 8.8"/><path d="M12 6.6a5.4 5.4 0 0 1 5.4 5.4"/><path d="M12 20.8A8.8 8.8 0 0 1 3.2 12"/><path d="M12 17.4A5.4 5.4 0 0 1 6.6 12"/></svg>
+        <span>资源嗅探</span><em class="nav-count" id="sniffCount" hidden>0</em>
+      </button>
     </nav>
 
     <div class="sidebar-bottom">
@@ -185,6 +191,27 @@
     </div>
 
     <section class="task-list" id="taskList" aria-live="polite"></section>
+
+    <section class="sniff-panel" id="sniffPanel" hidden>
+      <div class="sniff-hero">
+        <p class="eyebrow">资源嗅探</p>
+        <h2>从网页中提取可下载资源</h2>
+        <p class="muted">输入网页地址，应用会在后台加载页面，并按“资源格式池”筛选出可下载的文件；不会展示网页内容。</p>
+      </div>
+      <div class="sniff-bar">
+        <input id="sniffUrl" class="text-input sniff-url-input" type="text" placeholder="https://example.com/videos" spellcheck="false" autocomplete="off" />
+        <button class="btn primary" id="sniffStartBtn" type="button">开始嗅探</button>
+        <button class="btn ghost" id="sniffStopBtn" type="button" hidden>停止</button>
+      </div>
+      <div class="sniff-meta">
+        <span id="sniffStatus">等待开始</span>
+        <div class="sniff-actions">
+          <button class="chip" id="sniffClearBtn" type="button">清空结果</button>
+          <button class="chip" id="sniffDownloadAll" type="button">全部下载</button>
+        </div>
+      </div>
+      <div class="sniff-results" id="sniffResults" aria-live="polite"></div>
+    </section>
   </main>
 
   <!-- 右侧详情 -->
@@ -283,6 +310,7 @@
       <nav class="settings-nav" aria-label="设置分类">
         <button class="settings-tab active" data-settings-tab="general" type="button">通用</button>
         <button class="settings-tab" data-settings-tab="speed" type="button">下载速度</button>
+        <button class="settings-tab" id="settingsTabSniff" data-settings-tab="sniff" type="button">资源嗅探</button>
         <button class="settings-tab" data-settings-tab="about" type="button">关于</button>
       </nav>
 
@@ -305,6 +333,14 @@
             </select>
             <p class="settings-hint">选择“询问我”时，每次关闭都会让您选择退出或最小化到通知区域。</p>
           </div>
+          <div class="settings-field">
+            <label class="settings-switch">
+              <input id="settingsAutoStart" type="checkbox" />
+              <span class="switch-track" aria-hidden="true"></span>
+              <span class="switch-text">开机自动启动</span>
+            </label>
+            <p class="settings-hint">开机后在后台运行，仅保留通知区域图标；可从托盘菜单“显示主窗口”打开。</p>
+          </div>
         </section>
 
         <section class="settings-pane" data-settings-pane="speed" hidden>
@@ -317,6 +353,29 @@
             <p class="settings-hint">0 表示不限速。对 HTTP、FTP 多连接以及磁力任务统一生效。</p>
           </div>
           <div class="settings-callout">限速在保存后立即生效：HTTP/FTP 通过下载线程节流，磁力通过 aria2 全局参数调整。</div>
+        </section>
+
+        <section class="settings-pane" data-settings-pane="sniff" hidden>
+          <div class="settings-field">
+            <label class="settings-switch">
+              <input id="settingsSniffEnabled" type="checkbox" />
+              <span class="switch-track" aria-hidden="true"></span>
+              <span class="switch-text">启用资源嗅探</span>
+            </label>
+            <p class="settings-hint">关闭后“资源嗅探”页面不可用，也不会在后台加载任何网页。</p>
+          </div>
+          <div class="settings-field">
+            <label>资源格式池</label>
+            <div class="ext-editor">
+              <div class="ext-chips" id="sniffExtChips"></div>
+              <div class="settings-inline">
+                <input id="sniffExtInput" class="text-input" type="text" placeholder="输入扩展名，如 mp4，回车添加" spellcheck="false" autocomplete="off" />
+                <button class="btn ghost" id="sniffExtAdd" type="button">添加</button>
+                <button class="btn ghost" id="sniffExtReset" type="button">恢复默认</button>
+              </div>
+            </div>
+            <p class="settings-hint">只嗅探这些格式（不带点，不区分大小写）。已内置常见音视频、压缩包、镜像、文档和安装包。</p>
+          </div>
         </section>
 
         <section class="settings-pane about-pane" data-settings-pane="about" hidden>

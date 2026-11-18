@@ -15,12 +15,15 @@
     "window:hide",
     "window:state",
     "app:quit",
+    "app:completed",
     "settings:get",
     "settings:set",
     "settings:pickDir",
+    "sniff:start",
+    "sniff:stop",
     "shell:open",
     "system:version",
     "system:ping"
   ],
-  "events": ["tasks:update", "tray:click"]
+  "events": ["tasks:update", "tray:click", "sniff:resource"]
 }

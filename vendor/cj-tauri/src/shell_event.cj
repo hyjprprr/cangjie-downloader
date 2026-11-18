@@ -19,6 +19,7 @@ public func shellEventNameFor(kind: String): Option<String> {
         case "tray" => return Some("tray:click")
         case "drop" => return Some("dragdrop:files")
         case "hotkey" => return Some("hotkey:press")
+        case "sniff" => return Some("sniff:resource")
         case _ => return None
     }
 }
