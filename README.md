@@ -7,7 +7,7 @@
 <p align="center">使用仓颉语言与 cj-tauri 构建的 Windows 多线程下载工具</p>
 
 <p align="center">
-  <a href="https://gitcode.com/Fox_Cony/CangjieDL">GitCode 仓库</a> ·
+  <a href="https://gitcode.com/Nyaquqi/CangjieDL">GitCode 仓库</a> ·
   <a href="LICENSE">Apache-2.0 License</a>
 </p>
 
@@ -255,4 +255,4 @@ cangjie-downloader/
 
 ## 项目地址
 
-<https://gitcode.com/Fox_Cony/CangjieDL>
+<https://gitcode.com/Nyaquqi/CangjieDL>
