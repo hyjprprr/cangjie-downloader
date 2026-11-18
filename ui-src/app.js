@@ -112,6 +112,7 @@ let toastTimer = 0;
 
 let bridgeApi = null;
 let bridgeMode = false;
+let appSettings = { downloadDir: 'D:\\Downloads', limitMbps: 0, closeAction: 'ask' };
 let mockStarted = false;
 
 /* ---------- 格式化 ---------- */
@@ -651,6 +652,115 @@ function closeModal() {
   $('#modal').hidden = true;
 }
 
+/* ---------- 关闭行为 / 设置 ---------- */
+function openSettings(tab = 'general') {
+  applySettingsToForm();
+  switchSettingsTab(tab);
+  $('#settingsModal').hidden = false;
+}
+
+function closeSettings() {
+  $('#settingsModal').hidden = true;
+}
+
+function switchSettingsTab(tab) {
+  $$('.settings-tab').forEach((b) => b.classList.toggle('active', b.dataset.settingsTab === tab));
+  $$('.settings-pane').forEach((p) => { p.hidden = p.dataset.settingsPane !== tab; });
+}
+
+function applySettingsToForm() {
+  $('#settingsDownloadDir').value = appSettings.downloadDir;
+  $('#settingsLimit').value = appSettings.limitMbps > 0 ? appSettings.limitMbps : 0;
+  $('#settingsCloseAction').value = appSettings.closeAction;
+}
+
+function applySettingsToDefaults() {
+  const savePath = $('#savePath');
+  if (savePath && savePath.dataset.auto !== 'off') {
+    savePath.value = appSettings.downloadDir;
+  }
+}
+
+async function loadSettings() {
+  const res = await windowInvoke('settings:get');
+  if (res && typeof res === 'object') {
+    appSettings = {
+      downloadDir: typeof res.downloadDir === 'string' && res.downloadDir ? res.downloadDir : appSettings.downloadDir,
+      limitMbps: Number(res.limitMbps) || 0,
+      closeAction: ['ask', 'tray', 'exit'].includes(res.closeAction) ? res.closeAction : 'ask',
+    };
+  }
+  applySettingsToDefaults();
+}
+
+async function saveSettings() {
+  const dir = $('#settingsDownloadDir').value.trim() || appSettings.downloadDir;
+  const limit = Math.max(0, Number($('#settingsLimit').value) || 0);
+  const closeAction = $('#settingsCloseAction').value;
+  let res = null;
+  try {
+    res = bridgeMode && bridgeApi
+      ? await bridgeApi.invoke('settings:set', { downloadDir: dir, limitMbps: limit, closeAction })
+      : null;
+  } catch (err) {
+    toast('保存失败：' + (err && err.message ? err.message : err));
+    return;
+  }
+  if (res) {
+    appSettings = {
+      downloadDir: res.downloadDir || dir,
+      limitMbps: Number(res.limitMbps) || 0,
+      closeAction: res.closeAction || closeAction,
+    };
+  } else {
+    appSettings = { downloadDir: dir, limitMbps: limit, closeAction };
+  }
+  applySettingsToDefaults();
+  closeSettings();
+  syncLimitLabel();
+  toast('设置已保存');
+}
+
+async function pickDownloadDir() {
+  const res = await windowInvoke('settings:pickDir');
+  if (res && typeof res.path === 'string' && res.path) {
+    $('#settingsDownloadDir').value = res.path;
+  }
+}
+
+function syncLimitLabel() {
+  const el = $('#statLimit');
+  if (el) el.textContent = appSettings.limitMbps > 0 ? `${appSettings.limitMbps} MB/s` : '不限制';
+}
+
+function requestClose() {
+  if (!bridgeMode) return;
+  if (appSettings.closeAction === 'tray') {
+    windowInvoke('window:hide');
+  } else if (appSettings.closeAction === 'exit') {
+    windowInvoke('app:quit');
+  } else {
+    $('#closePrompt').hidden = false;
+  }
+}
+
+function bindClosePrompt() {
+  $('#closeToTray').addEventListener('click', () => {
+    $('#closePrompt').hidden = true;
+    windowInvoke('window:hide');
+  });
+  $('#closeExit').addEventListener('click', () => {
+    $('#closePrompt').hidden = true;
+    windowInvoke('app:quit');
+  });
+  $('#closeCancel').addEventListener('click', () => {
+    $('#closePrompt').hidden = true;
+  });
+  $('#closePrompt').addEventListener('click', (e) => {
+    if (e.target === $('#closePrompt')) $('#closePrompt').hidden = true;
+  });
+}
+
 function parseLinks(text) {
   return text.split(/[\s\r\n]+/).map((s) => s.trim()).filter(Boolean);
 }
@@ -828,7 +938,7 @@ function bindWindowChrome() {
   });
   $('#winClose')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    windowInvoke('window:close');
+    requestClose();
   });
 
   $$('.rz').forEach((el) => {
@@ -904,16 +1014,39 @@ function bindEvents() {
     drawChart();
   });
 
-  $('#settingsBtn').addEventListener('click', () => {
-    toast('设置面板将在后续版本中提供');
+  $('#settingsBtn').addEventListener('click', () => openSettings('general'));
+  $$('.settings-tab').forEach((btn) => {
+    btn.addEventListener('click', () => switchSettingsTab(btn.dataset.settingsTab));
   });
+  $('#closeSettings').addEventListener('click', closeSettings);
+  $('#settingsCancel').addEventListener('click', closeSettings);
+  $('#settingsSave').addEventListener('click', saveSettings);
+  $('#pickDownloadDir').addEventListener('click', pickDownloadDir);
+  $('#projectLink').addEventListener('click', (e) => {
+    e.preventDefault();
+    const url = e.currentTarget.href;
+    if (bridgeMode) {
+      windowInvoke('shell:open', { target: url });
+    } else {
+      window.open(url, '_blank', 'noopener');
+    }
+  });
+  $('#settingsModal').addEventListener('click', (e) => {
+    if (e.target === $('#settingsModal')) closeSettings();
+  });
+  bindClosePrompt();
+
+  $('#savePath').addEventListener('input', (e) => { e.target.dataset.auto = 'off'; });
 
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       $('#searchInput').focus();
     }
-    if (e.key === 'Escape' && !$('#modal').hidden) closeModal();
+    if (e.key === 'Escape') {
+      $$('.modal-backdrop').forEach((m) => { m.hidden = true; });
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !$('#modal').hidden) submitNewTasks();
   });
 
@@ -975,6 +1108,19 @@ function initBridge() {
       } catch (err) {
         console.warn('listen tasks:update failed', err);
       }
+      try {
+        bridgeApi.listen('tray:click', (payload) => {
+          const id = payload && typeof payload === 'object' ? payload.id : payload;
+          if (id === 'show') {
+            windowInvoke('window:show').then(() => setTimeout(syncWindowState, 90));
+          } else if (id === 'quit') {
+            windowInvoke('app:quit');
+          }
+        });
+      } catch (err) {
+        console.warn('listen tray:click failed', err);
+      }
+      loadSettings().then(syncLimitLabel);
       bridgeApi.invoke('tasks:list', {})
         .then((snap) => applySnapshot(snap))
         .catch((err) => {

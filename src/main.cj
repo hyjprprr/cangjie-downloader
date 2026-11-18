@@ -1,6 +1,7 @@
 package cjDownloader
 
 import cjTauri.*
+import cjTauri.plugins.shell.*
 import stdx.encoding.json.*
 import std.collection.*
 import std.env.*
@@ -33,7 +34,7 @@ public class AddTasksCommand <: CommandHandler {
         this.engine.ensureTicker(ipc)
 
         let threads = argIntClamped(args, "threads", 16, 1, 32)
-        let savePath = argString(args, "savePath", "D:\\Downloads")
+        let savePath = argString(args, "savePath", this.engine.defaultDownloadDir())
         let seeds = ArrayList<TaskSeed>()
 
         match (args.get("items")) {
@@ -115,11 +116,82 @@ public class WindowCommand <: CommandHandler {
             case "minimize" => this.host.windowMinimize()
             case "maximize" => this.host.windowToggleMaximize()
             case "close" => this.host.windowClose()
+            case "show" => this.host.setWindowVisible(true)
+            case "hide" => this.host.setWindowVisible(false)
             case _ => ()
         }
         let out = JsonObject()
         out.put("maximized", JsonBool(this.host.windowIsMaximized()))
         return out
+    }
+}
+
+public class SettingsGetCommand <: CommandHandler {
+    private let engine: DownloadEngine
+
+    public init(engine: DownloadEngine) {
+        this.engine = engine
+    }
+
+    public func handle(cmd: String, args: JsonObject, ipc: IpcContext): JsonValue {
+        let _ = cmd
+        let _ = args
+        let _ = ipc
+        return this.engine.settingsJson()
+    }
+}
+
+public class SettingsSetCommand <: CommandHandler {
+    private let engine: DownloadEngine
+
+    public init(engine: DownloadEngine) {
+        this.engine = engine
+    }
+
+    public func handle(cmd: String, args: JsonObject, ipc: IpcContext): JsonValue {
+        let _ = cmd
+        let _ = ipc
+        let dir = argString(args, "downloadDir", this.engine.defaultDownloadDir())
+        let limit = argFloat(args, "limitMbps", 0.0)
+        let closeAction = argString(args, "closeAction", "ask")
+        return this.engine.updateSettings(dir, limit, closeAction)
+    }
+}
+
+public class PickFolderCommand <: CommandHandler {
+    private let host: WebViewHost
+
+    public init(host: WebViewHost) {
+        this.host = host
+    }
+
+    public func handle(cmd: String, args: JsonObject, ipc: IpcContext): JsonValue {
+        let _ = cmd
+        let _ = args
+        let _ = ipc
+        let path = this.host.showFolderDialog("选择默认下载目录")
+        let out = JsonObject()
+        out.put("path", JsonString(path))
+        return out
+    }
+}
+
+public class AppQuitCommand <: CommandHandler {
+    private let app: TauriApp
+    private let engine: DownloadEngine
+
+    public init(app: TauriApp, engine: DownloadEngine) {
+        this.app = app
+        this.engine = engine
+    }
+
+    public func handle(cmd: String, args: JsonObject, ipc: IpcContext): JsonValue {
+        let _ = cmd
+        let _ = args
+        let _ = ipc
+        this.engine.flush()
+        this.app.quit()
+        return JsonBool(true)
     }
 }
 
@@ -135,11 +207,33 @@ func iconPath(): String {
     return "assets/icons/cjdl.ico"
 }
 
+/** 托盘图标需要绝对路径：单文件包给 runtime 路径，开发态把 assets 相对路径规范化。 */
+func trayIconPath(): String {
+    let p = iconPath()
+    try {
+        return canonicalize(Path(p)).toString()
+    } catch (e: Exception) {
+        return p
+    }
+}
+
 func argString(args: JsonObject, key: String, fallback: String): String {
     match (args.get(key)) {
         case Some(v) =>
             match (v.kind()) {
                 case JsonKind.JsString => return v.asString().getValue()
+                case _ => return fallback
+            }
+        case None => return fallback
+    }
+}
+
+func argFloat(args: JsonObject, key: String, fallback: Float64): Float64 {
+    match (args.get(key)) {
+        case Some(v) =>
+            match (v.kind()) {
+                case JsonKind.JsFloat => return v.asFloat().getValue()
+                case JsonKind.JsInt => return Float64(v.asInt().getValue())
                 case _ => return fallback
             }
         case None => return fallback
@@ -173,12 +267,15 @@ func argIntClamped(args: JsonObject, key: String, fallback: Int64, min: Int64, m
 public func build(): AppSpec {
     let engine = DownloadEngine()
     return AppSpec()
+        .plugin(ShellPlugin())
         .window(WindowConfig("仓颉下载器 · CangjieDL", 1400, 880))
         .wire({ app =>
             app.register("tasks:list", ListTasksCommand(engine))
             app.register("tasks:add", AddTasksCommand(engine))
             app.register("tasks:toggle", ToggleTaskCommand(engine))
             app.register("tasks:delete", DeleteTaskCommand(engine))
+            app.register("settings:get", SettingsGetCommand(engine))
+            app.register("settings:set", SettingsSetCommand(engine))
 
             match (app.hostOf("main")) {
                 case Some(host) =>
@@ -190,7 +287,18 @@ public func build(): AppSpec {
                     app.register("window:minimize", WindowCommand(host, "minimize"))
                     app.register("window:maximize", WindowCommand(host, "maximize"))
                     app.register("window:close", WindowCommand(host, "close"))
+                    app.register("window:show", WindowCommand(host, "show"))
+                    app.register("window:hide", WindowCommand(host, "hide"))
                     app.register("window:state", WindowCommand(host, "state"))
+                    app.register("settings:pickDir", PickFolderCommand(host))
+                    app.register("app:quit", AppQuitCommand(app, engine))
+
+                    // 关闭按钮最小化到托盘后，用户通过托盘菜单恢复或退出
+                    let trayItems = ArrayList<MenuItem>()
+                    trayItems.add(MenuItem.normal("show", "显示主窗口"))
+                    trayItems.add(MenuItem.separator())
+                    trayItems.add(MenuItem.normal("quit", "退出"))
+                    host.setTray(TrayModel(trayIconPath(), "仓颉下载器 · CangjieDL", trayItems).toWire())
                 case None => ()
             }
         })

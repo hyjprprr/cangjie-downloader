@@ -120,6 +120,16 @@ public class DownloadEngine {
     private var startupResumeDone: Bool = false
     private var seq: Int64 = 0
 
+    // 设置：默认下载目录 / 全局限速（0 = 不限）/ 关闭按钮行为（ask / tray / exit）
+    private let settingsFile: String
+    private var downloadDir: String = "D:\\Downloads"
+    private var limitMbps: Float64 = 0.0
+    private var limitBytes: Int64 = 0
+    private var closeAction: String = "ask"
+    private let rateLock: Mutex = Mutex()
+    private var rateStart: MonoTime = MonoTime.now()
+    private var rateBytes: Int64 = 0
+
     // aria2 侧车：本机 JSON-RPC，随机 secret；--stop-with-process 保证父进程退出时一起结束
     private let ariaLock: Mutex = Mutex()
     private let ariaPort: Int64 = 16800
@@ -128,9 +138,147 @@ public class DownloadEngine {
 
     public init() {
         this.stateFile = resolveStateFile()
+        this.settingsFile = Path(this.stateFile).parent.toString() + "\\settings.json"
+        this.loadSettings()
         for (t in loadState(this.stateFile)) {
             this.items.add(t)
         }
+    }
+
+    public func defaultDownloadDir(): String {
+        synchronized(this.lock) {
+            return this.downloadDir
+        }
+    }
+
+    public func settingsJson(): JsonValue {
+        let o = JsonObject()
+        synchronized(this.lock) {
+            o.put("downloadDir", JsonString(this.downloadDir))
+            o.put("limitMbps", JsonFloat(this.limitMbps))
+            o.put("closeAction", JsonString(this.closeAction))
+        }
+        return o
+    }
+
+    public func updateSettings(dir: String, limit: Float64, close: String): JsonValue {
+        var mbps = limit
+        if (mbps < 0.0) {
+            mbps = 0.0
+        }
+        if (mbps > 1000000.0) {
+            mbps = 1000000.0
+        }
+        var action = close
+        if (action != "ask" && action != "tray" && action != "exit") {
+            action = "ask"
+        }
+        synchronized(this.lock) {
+            if (dir.size > 0) {
+                this.downloadDir = dir
+            }
+            this.limitMbps = mbps
+            this.limitBytes = Int64(mbps * 1000000.0)
+            this.closeAction = action
+        }
+        this.saveSettings()
+        this.applyAria2Limit()
+        return this.settingsJson()
+    }
+
+    private func loadSettings(): Unit {
+        try {
+            let text = String.fromUtf8(File.readFrom(Path(this.settingsFile)))
+            let o = JsonValue.fromStr(text).asObject()
+            let dir = jsonString(o, "downloadDir", "D:\\Downloads")
+            let limit = jsonFloat(o, "limitMbps", 0.0)
+            let action = jsonString(o, "closeAction", "ask")
+            if (dir.size > 0) {
+                this.downloadDir = dir
+            }
+            if (limit > 0.0) {
+                this.limitMbps = limit
+            }
+            if (action == "ask" || action == "tray" || action == "exit") {
+                this.closeAction = action
+            }
+        } catch (e: Exception) {
+        }
+        this.limitBytes = Int64(this.limitMbps * 1000000.0)
+    }
+
+    private func saveSettings(): Unit {
+        let o = JsonObject()
+        synchronized(this.lock) {
+            o.put("downloadDir", JsonString(this.downloadDir))
+            o.put("limitMbps", JsonFloat(this.limitMbps))
+            o.put("closeAction", JsonString(this.closeAction))
+        }
+        try {
+            let parent = Path(this.settingsFile).parent
+            if (!exists(parent)) {
+                Directory.create(parent, recursive: true)
+            }
+            File.writeTo(Path(this.settingsFile), o.toString().toArray())
+        } catch (e: Exception) {
+        }
+    }
+
+    /** HTTP/FTP 分段线程共用的令牌窗口：把全局速率压在 limitBytes/秒附近。 */
+    private func throttle(bytes: Int64): Unit {
+        var limit = 0
+        synchronized(this.lock) {
+            limit = this.limitBytes
+        }
+        if (limit <= 0 || bytes <= 0) {
+            return
+        }
+        var waitMs: Int64 = 0
+        synchronized(this.rateLock) {
+            let now = MonoTime.now()
+            let elapsed = (now - this.rateStart).toMilliseconds()
+            if (elapsed >= 1000) {
+                this.rateStart = now
+                this.rateBytes = 0
+            }
+            this.rateBytes = this.rateBytes + bytes
+            let allowed = limit * elapsed / 1000
+            if (this.rateBytes > allowed) {
+                waitMs = (this.rateBytes - allowed) * 1000 / limit + 1
+            }
+        }
+        if (waitMs > 1000) {
+            waitMs = 1000
+        }
+        if (waitMs > 0) {
+            sleep(Duration.millisecond * waitMs)
+        }
+    }
+
+    private func applyAria2Limit(): Unit {
+        var alive = false
+        synchronized(this.ariaLock) {
+            match (this.ariaProc) {
+                case Some(p) => alive = p.isAlive()
+                case None => ()
+            }
+        }
+        if (!alive) {
+            return
+        }
+        var limit = 0
+        synchronized(this.lock) {
+            limit = this.limitBytes
+        }
+        let opts = JsonObject()
+        opts.put("max-overall-download-limit", JsonString("${limit}"))
+        let params = JsonArray()
+        params.add(opts)
+        this.ariaRpc("aria2.changeGlobalOption", params)
+    }
+
+    public func flush(): Unit {
+        this.saveStateNow()
     }
 
     private func nextId(): String {
@@ -576,6 +724,8 @@ public class DownloadEngine {
             let c = this.makeClient()
             try {
                 let builder = HttpRequestBuilder().get().url(t.url)
+                // 读超时含整个响应体：限速后单个分片可能远超客户端默认 30 秒，这里按请求放宽
+                .readTimeout(Duration.hour * 12)
                 if (t.rangeSupported) {
                     builder.header("Range", "bytes=${startAt}-${seg.end}")
                 }
@@ -618,6 +768,7 @@ public class DownloadEngine {
                         if (!commit) {
                             break
                         }
+                        this.throttle(n)
                         pos = pos + n
                     }
                     rsp.close()
@@ -820,6 +971,7 @@ public class DownloadEngine {
                     pausedHere = true
                     break
                 }
+                this.throttle(n)
             }
             try {
                 data.close()
@@ -919,6 +1071,7 @@ public class DownloadEngine {
                     "--rpc-secret=${this.ariaSecret}",
                     "--dir=${dir}",
                     "--continue=true",
+                    "--max-overall-download-limit=${this.limitBytes}",
                     "--seed-time=0",
                     "--file-allocation=none",
                     "--bt-save-metadata=true",

@@ -11,9 +11,16 @@
     "window:minimize",
     "window:maximize",
     "window:close",
+    "window:show",
+    "window:hide",
     "window:state",
+    "app:quit",
+    "settings:get",
+    "settings:set",
+    "settings:pickDir",
+    "shell:open",
     "system:version",
     "system:ping"
   ],
-  "events": ["tasks:update"]
+  "events": ["tasks:update", "tray:click"]
 }
