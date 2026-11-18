@@ -1,10 +1,17 @@
 # 仓颉构建产物
-/target/
-targets/*/target/
-targets/ohos/entry/build/
+target/
+build/
+output/
 targets/ohos/.hvigor/
 targets/ohos/oh_modules/
 *.cjo
+module-resolve.json
+module-lock.json
+cjpm.lock
+.cjpm-history
+*.macrocall
+*.gcda
+*.gcno
 
 # 单文件打包产物（可用 pack.bat 重建）
 /dist-single/
@@ -15,11 +22,17 @@ targets/ohos/oh_modules/
 
 # 依赖与缓存
 /node_modules/
+.cache/
 .cjpm/
-*.log
 
 # 第三方 CLI 预编译二进制（需要时由 CLI 自行构建/缓存）
 /vendor/cj-tauri/prebuilt/
+
+# 日志与临时文件
+/log/
+/report/
+/tmp/
+*.log
 
 # 编辑器 / 系统文件
 /.idea/
