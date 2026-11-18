@@ -36,6 +36,7 @@ cjpm.lock
 
 # 编辑器 / 系统文件
 /.idea/
+/.vscode/
 *.iml
 .DS_Store
 Thumbs.db
