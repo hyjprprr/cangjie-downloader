@@ -125,7 +125,10 @@ set "PATH=<MinGW bin>;<仓颉运行时与工具链>;%PATH%"
 
 ### 普通构建
 
+`targets/` 骨架由清单 `cj-tauri.toml` 派生，不纳入版本库；首次构建或清单变更后先生成骨架：
+
 ```bash
+npx cj-tauri sync
 npx cj-tauri build
 ```
 
@@ -173,8 +176,8 @@ cangjie-downloader/
 │  ├─ ui/              # build-ui.js 生成的单文件页面
 │  ├─ capabilities/    # IPC 命令与事件白名单
 │  └─ icons/           # 应用图标与设计资源
-├─ targets/
-│  └─ desktop/         # cj-tauri 生成的桌面骨架与构建产物
+├─ targets/            # cj-tauri sync 派生的骨架（本地生成，不入库）
+│  └─ desktop/         # 桌面骨架与构建产物
 ├─ vendor/
 │  ├─ cj-tauri/        # 内置的 cj-tauri 2.4.6
 │  └─ aria2/           # 随包 aria2c.exe

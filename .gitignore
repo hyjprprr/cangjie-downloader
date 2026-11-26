@@ -2,8 +2,8 @@
 target/
 build/
 output/
-targets/ohos/.hvigor/
-targets/ohos/oh_modules/
+# cj-tauri sync 派生的 targets/ 骨架（cj-tauri.toml 变更后重跑 sync 即可）
+/targets/
 *.cjo
 module-resolve.json
 module-lock.json
