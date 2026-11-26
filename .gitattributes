@@ -1,0 +1,6 @@
+# 让所有 .bat 和 .cmd 文件不参与语言统计
+*.bat linguist-detectable=false
+*.cmd linguist-detectable=false
+
+# 如果 .iss 文件也被误判，一并排除
+*.iss linguist-detectable=false
