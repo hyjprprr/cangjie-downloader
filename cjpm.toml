@@ -5,7 +5,7 @@
   cjc-version = "1.0.5"
   name = "cjDownloader"
   description = "仓颉下载器 - 多线程下载工具（cj-tauri 业务包）"
-  version = "0.1.0"
+  version = "0.1.1"
   target-dir = ""
   output-type = "static"
   compile-option = ""

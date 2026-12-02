@@ -240,7 +240,7 @@ cat > "$APP/cjpm.toml" <<TOML
 [package]
   cjc-version = "1.0.5"
   name = "cjdl_single"
-  version = "0.1.0"
+  version = "0.1.1"
   output-type = "executable"
   compile-option = "--static --static-std --static-libs"
 
