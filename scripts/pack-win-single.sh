@@ -25,13 +25,15 @@ to_posix() {
 }
 to_win() { printf '%s' "$1" | sed -e 's|^/\([A-Za-z]\)/|\U\1:/|'; }
 
-if [ -z "${CANGJIE_HOME:-}" ]; then
-  for c in "/d/tools/cangjie/sdk" "/d/Program Files (x86)/Cangjie"; do
-    [ -d "$c" ] && { CANGJIE_HOME="$c"; break; }
-  done
-fi
-[ -n "${CANGJIE_HOME:-}" ] || die "找不到仓颉 SDK，请设置 CANGJIE_HOME"
-CANGJIE_HOME="$(to_posix "$CANGJIE_HOME")"
+# 优先用已知的 SDK 目录：环境里的 CANGJIE_HOME 可能指向旧版安装，
+# 与 static/stdx 的版本不匹配时 cjpm 会解析 .cjo 失败
+SDK_PICK=""
+for c in "/d/tools/cangjie/sdk" "/d/Program Files (x86)/Cangjie"; do
+  [ -d "$c" ] && { SDK_PICK="$c"; break; }
+done
+[ -n "$SDK_PICK" ] || SDK_PICK="${CANGJIE_HOME:-}"
+[ -n "$SDK_PICK" ] || die "找不到仓颉 SDK，请设置 CANGJIE_HOME"
+CANGJIE_HOME="$(to_posix "$SDK_PICK")"
 SDK_LIB="$CANGJIE_HOME/runtime/lib/windows_x86_64_cjnative"
 
 STDX_ROOT="$(to_posix "${CANGJIE_STDX_ROOT:-/d/tools/cangjie/stdx/windows_x86_64_cjnative}")"
@@ -227,8 +229,9 @@ main(): Int64 {
 CJ
 
 # ---------- ④ 静态 cjpm.toml ----------
-DEP_TAURI="$(to_win "$ROOT/vendor/cj-tauri")"
-DEP_BIZ="$(to_win "$ROOT")"
+# 依赖用相对路径：业务包里的 cjTauri 是相对路径，绝对路径会与它解析成两个模块而报冲突
+DEP_TAURI="../../../vendor/cj-tauri"
+DEP_BIZ="../../.."
 BRIDGE_ARG="$(to_win "$BRIDGE_LIB")"
 ASSET_ARG="$(to_win "$WORK/bridge/pack_assets.o")"
 STDX_ARG="$(to_win "$STDX_STATIC")"
