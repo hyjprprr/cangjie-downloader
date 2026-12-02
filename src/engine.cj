@@ -1114,6 +1114,19 @@ public class DownloadEngine {
 
     /* ===== 磁力：aria2c 侧车 + 本机 JSON-RPC ===== */
 
+    // 防火墙只阻止入站时，DHT/UDP tracker 的回复进不来，磁链会一直卡在"获取元数据"阶段。
+    // 内置一组 HTTP tracker：请求与响应都走已建立的 TCP 出站连接，不受入站阻止规则影响。
+    private func fallbackBtTrackers(): String {
+        return "http://tracker.opentrackr.org:1337/announce," +
+               "http://tracker.qu.ax:6969/announce," +
+               "http://tracker2.dler.org:80/announce," +
+               "http://tracker.dler.com:6969/announce," +
+               "http://tracker.renfei.net:8080/announce," +
+               "http://tracker.ixuexi.click:6969/announce," +
+               "http://tracker.bittor.pw:1337/announce," +
+               "http://open.tracker.cl:1337/announce"
+    }
+
     private func ensureAria2(dir: String): Bool {
         synchronized(this.ariaLock) {
             var alive = false
@@ -1137,6 +1150,10 @@ public class DownloadEngine {
                     "--seed-time=0",
                     "--file-allocation=none",
                     "--bt-save-metadata=true",
+                    // 只保留不需要入站监听的发现途径；LPD 走组播监听，被拒后没有收益
+                    "--bt-enable-lpd=false",
+                    // 出站 HTTP tracker 兜底，防火墙拒绝入站后仍能发现 peer
+                    "--bt-tracker=${this.fallbackBtTrackers()}",
                     "--quiet=true",
                     "--summary-interval=0",
                     "--stop-with-process=${getProcessId()}"
@@ -1231,7 +1248,7 @@ public class DownloadEngine {
                             this.saveStateNow()
                         case _ => this.fail(t, "磁力任务返回格式异常")
                     }
-                case None => this.fail(t, "磁力任务添加失败（aria2 RPC）")
+                case None => this.fail(t, "磁力任务添加失败，请检查 aria2c 是否被防火墙阻止（已启用出站 tracker 兜底）")
             }
         }
     }
