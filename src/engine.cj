@@ -1473,6 +1473,16 @@ func taskJson(t: DownloadTask): JsonObject {
     o.put("url", JsonString(sanitizeUrl(t.url)))
     o.put("seed", JsonFloat(t.seed))
     o.put("error", JsonString(t.error))
+    // 分片进度：每段只暴露区间与已下载字节，供界面按片着色；不含 URL 等敏感字段
+    let segs = JsonArray()
+    for (s in t.segments) {
+        let so = JsonObject()
+        so.put("start", JsonInt(s.start))
+        so.put("end", JsonInt(s.end))
+        so.put("downloaded", JsonInt(s.downloaded))
+        segs.add(so)
+    }
+    o.put("segments", segs)
     return o
 }
 

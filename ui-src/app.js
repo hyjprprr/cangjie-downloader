@@ -190,12 +190,29 @@ function etaText(t) {
 /* ---------- 分片进度 ---------- */
 function segmentPcts(task, n) {
   if (task.status === 'completed') return Array(n).fill(100);
+  // 优先用后端快照里的真实分段（HTTP Range 每段对应一个下载线程）
+  if (Array.isArray(task.segments) && task.segments.length) {
+    return task.segments.map((s) => {
+      const len = Number(s.end) - Number(s.start) + 1;
+      if (!(len > 0)) return 0;
+      const got = Number(s.downloaded) || 0;
+      return clamp((got / len) * 100, 0, 100);
+    });
+  }
   const p = task.progress;
   if (p <= 0) return Array(n).fill(0);
   const spread = task.status === 'paused' ? 2.4 : Math.min(8, 1 + p * 0.12);
+  // 无真实分段时估值上限 99%：只有拿到确切数据（或任务完成）才允许显示满格
   return Array.from({ length: n }, (_, i) =>
-    clamp(p + Math.sin(i * 2.3 + task.seed * 3) * spread + Math.cos(i * 1.1 + task.seed) * spread * 0.55, 0, 100)
+    clamp(p + Math.sin(i * 2.3 + task.seed * 3) * spread + Math.cos(i * 1.1 + task.seed) * spread * 0.55, 0, 99)
   );
+}
+
+/* 单个分片的着色：完成 ≥99.5% 才算绿，避免四舍五入显示 100% 却仍为蓝色 */
+function chunkClass(task, v) {
+  if (v >= 99.5) return 'done';
+  if (task.status === 'paused' || v <= 0.5) return 'idle';
+  return 'live';
 }
 
 function rowSegCount(t) {
@@ -340,14 +357,14 @@ function renderDetail() {
   const p = t.progress;
   const C = 2 * Math.PI * 42;
   const offset = C * (1 - p / 100);
-  const n = clamp(t.threads, 8, 32);
+  // 有真实分段就按实际段数展示，否则退回线程数
+  const n = Array.isArray(t.segments) && t.segments.length ? t.segments.length : clamp(t.threads, 8, 32);
   const pcts = segmentPcts(t, n);
-  const chunkCls = t.status === 'completed' ? 'done' : t.status === 'paused' ? 'idle' : 'live';
 
   const chunks = pcts
     .map(
       (v, i) =>
-        `<div class="chunk ${chunkCls}" title="分片 ${i + 1} · ${v.toFixed(0)}%"><i style="transform:scaleX(${(v / 100).toFixed(4)})"></i></div>`
+        `<div class="chunk ${chunkClass(t, v)}" title="分片 ${i + 1} · ${v.toFixed(0)}%"><i style="transform:scaleX(${(v / 100).toFixed(4)})"></i></div>`
     )
     .join('');
 
@@ -617,13 +634,30 @@ function selectTask(id) {
   renderDetail();
 }
 
+/* 取路径所在目录：Windows 与 POSIX 分隔符都认；本身就是目录（无扩展名片段）时原样返回 */
+function dirOf(p) {
+  const s = String(p || '').replace(/[\\/]+$/, '');
+  if (!s) return '';
+  const i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'));
+  return i > 0 ? s.slice(0, i) : s;
+}
+
 async function handleAction(act, id) {
   const t = tasks.find((x) => x.id === id);
   if (!t) return;
 
   if (bridgeMode) {
     if (act === 'folder') {
-      toast('已在资源管理器中打开所在文件夹');
+      const dir = dirOf(t.path);
+      if (!dir) {
+        toast('该任务还没有保存到本地');
+        return;
+      }
+      try {
+        await bridgeApi.invoke('shell:open', { target: dir });
+      } catch (err) {
+        toast('打开文件夹失败：' + (err && err.message ? err.message : err));
+      }
       return;
     }
     try {
@@ -656,7 +690,7 @@ async function handleAction(act, id) {
   }
 
   if (act === 'folder') {
-    toast('已在资源管理器中打开所在文件夹');
+    toast('预览模式下不会真正打开文件夹');
     return;
   }
 
