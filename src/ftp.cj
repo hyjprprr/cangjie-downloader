@@ -1,3 +1,14 @@
+/**
+ * ftp.cj —— 最小可用的 FTP 下载客户端
+ *
+ * 只实现「下载一个文件」所需的子集，不做目录列表、不支持 FTPS：
+ *   解析 URL → 控制连接（USER/PASS → TYPE I → SIZE → REST）→ PASV → RETR → 取数据 → 226 收尾。
+ *
+ * 设计取舍：
+ *   - 控制连接与数据连接分开，控制行按字节读到 LF 自行解析，不依赖任何 FTP 库；
+ *   - 续传只用 REST（服务器不支持就从头下），不做 MDTM/APPE 这些扩展；
+ *   - 所有异常都用带 "FTP " 前缀的中文文案抛出，引擎层直接透给界面。
+ */
 package cjDownloader
 
 import std.collection.*
@@ -22,6 +33,12 @@ class FtpTarget {
     }
 }
 
+/**
+ * 建立数据连接。
+ *
+ * 读超时 3 秒比控制连接短得多：数据连接是流式的，短暂的静默很常见，
+ * 由调用方用 continue 重试，而不是把整个任务判失败。
+ */
 func connectFtpData(host: String, port: UInt16): TcpSocket {
     let sock = TcpSocket(host, port)
     sock.readTimeout = Duration.second * 3
@@ -30,6 +47,12 @@ func connectFtpData(host: String, port: UInt16): TcpSocket {
     return sock
 }
 
+/**
+ * 解析 ftp://[user[:pass]@]host[:port]/path。
+ *
+ * 非 ftp 协议、缺主机名、端口越界都返回 None，由调用方给出统一的「链接格式不正确」。
+ * 路径为空时补 "/"；给了用户名但没给密码按空密码处理（不少服务端允许空密码）。
+ */
 func parseFtpTarget(raw: String): Option<FtpTarget> {
     try {
         let u = URL.parse(raw)
@@ -65,6 +88,7 @@ func parseFtpTarget(raw: String): Option<FtpTarget> {
     }
 }
 
+/** 一条 FTP 应答：三位状态码 + 原始文本（多行应答的文本已用 \n 拼好）。 */
 class FtpReply {
     let code: Int64
     let text: String
@@ -75,6 +99,7 @@ class FtpReply {
     }
 }
 
+/** PASV 应答解析出的数据连接地址。 */
 class PassiveAddr {
     let host: String
     let port: UInt16
@@ -92,6 +117,7 @@ class PassiveAddr {
  */
 class FtpControl {
     private let sock: TcpSocket
+    // 对端主机名：PASV 回 0.0.0.0 时用它兜底
     private let peerHost: String
 
     init(host: String, port: UInt16) {
@@ -102,10 +128,15 @@ class FtpControl {
         this.sock.connect(timeout: Duration.second * 20)
     }
 
+    /** 控制命令统一 CRLF 结尾。 */
     private func sendLine(line: String): Unit {
         this.sock.write((line + "\r\n").toArray())
     }
 
+    /**
+     * 读一行：逐字节读到 LF，丢弃 CR。
+     * 不用 LineReader 是因为 FTP 应答长度不定，逐字节最省事，控制流量本身也很小。
+     */
     private func readLine(): String {
         let bytes = ArrayList<UInt8>()
         let one = Array<UInt8>(1, repeat: 0)
@@ -125,6 +156,12 @@ class FtpControl {
         return String.fromUtf8(bytes.toArray())
     }
 
+    /**
+     * 读一条完整应答。
+     *
+     * 多行应答的格式是首行 "227-..."（第 4 个字节是 '-'），后续行同样以状态码开头，
+     * 直到出现 "227 ..."（第 4 个字节是空格）才结束。
+     */
     private func readReply(): FtpReply {
         let first = this.readLine()
         let code = replyCode(first)
@@ -143,6 +180,7 @@ class FtpControl {
         return FtpReply(code, text)
     }
 
+    /** 读应答并校验状态码，不在白名单里就带着服务器原话抛异常。 */
     private func expect(codes: Array<Int64>, action: String): FtpReply {
         let r = this.readReply()
         for (c in codes) {
@@ -153,6 +191,10 @@ class FtpControl {
         throw Exception("${action}失败：${r.text}")
     }
 
+    /**
+     * 登录。服务端可能直接回 230（无需密码），也可能回 331 要求输密码；
+     * 530 单独识别成「用户名或密码错误」，便于界面给出准确提示。
+     */
     func login(user: String, password: String): Unit {
         this.expect([220], "FTP 连接")
         this.sendLine("USER ${user}")
@@ -177,6 +219,7 @@ class FtpControl {
         throw Exception("FTP 登录失败：${r.text}")
     }
 
+    /** 切二进制模式；不做这一步文本文件会被服务端转换换行符。 */
     func binaryMode(): Unit {
         this.sendLine("TYPE I")
         this.expect([200], "切换二进制模式")
@@ -202,6 +245,12 @@ class FtpControl {
         return r.code == 350
     }
 
+    /**
+     * 进入被动模式并解析 227 应答。
+     *
+     * 应答形如 "227 Entering Passive Mode (h1,h2,h3,h4,p1,p2)"，取最后 6 个数字，
+     * 端口 = p1 * 256 + p2。若 h1 为 0（服务器不知道自己的公网地址）则用控制连接的对端地址。
+     */
     func passive(): PassiveAddr {
         this.sendLine("PASV")
         let r = this.expect([227], "进入被动模式")
@@ -224,6 +273,7 @@ class FtpControl {
         return PassiveAddr(host, port)
     }
 
+    /** 发起传输；125/150 都是「即将开始」的意思。 */
     func retrieve(path: String): Unit {
         this.sendLine("RETR ${path}")
         this.expect([125, 150], "开始下载")
@@ -235,6 +285,7 @@ class FtpControl {
         return r.code == 226 || r.code == 250
     }
 
+    /** 尽力发送 QUIT 再关 socket；两步都可能因为连接已断而抛，全部吞掉。 */
     func close(): Unit {
         try {
             this.sendLine("QUIT")
@@ -247,6 +298,7 @@ class FtpControl {
     }
 }
 
+/** 取应答前三位的状态码；不足三位或含非数字返回 0。 */
 func replyCode(line: String): Int64 {
     let b = line.toArray()
     if (b.size < 3) {
@@ -294,11 +346,18 @@ func digitsOnly(text: String): Int64 {
     return value
 }
 
-/** 详情页展示/前端快照里去密码：ftp://user:secret@host/path → ftp://user:***@host/path */
+/**
+ * 详情页展示/前端快照里去密码：ftp://user:secret@host/path → ftp://user:***@host/path
+ *
+ * 手写扫描而不用 URL 解析，是因为解析后重新拼串会丢失路径里的原始转义。
+ * authority 段（"//" 之后到第一个 "/" 之前）里找最后一个 '@' 当用户信息结尾，
+ * 再在它前面找冒号；两者都找到才替换。
+ */
 func sanitizeUrl(raw: String): String {
     let b = raw.toArray()
     var schemeEnd = -1
     var i = 0
+    // 找 "://" 的位置，scheme 之后的起点即 authority 开头
     while (i + 2 < b.size) {
         if (b[i] == 58u8 && b[i + 1] == 47u8 && b[i + 2] == 47u8) {
             schemeEnd = i + 3
@@ -320,6 +379,7 @@ func sanitizeUrl(raw: String): String {
     var colon = -1
     for (j in schemeEnd..authorityEnd) {
         if (b[j] == 64u8) {
+            // '@' 取最后一个：路径前的 userinfo 里不会再出现 '@'
             at = j
         } else if (b[j] == 58u8 && at < 0) {
             colon = j
