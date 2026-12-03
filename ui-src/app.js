@@ -7,6 +7,7 @@ const MB = 1e6;
 const GB = 1e9;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const rand = (a, b) => a + Math.random() * (b - a);
+const dayKeyOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /* 构建时由 scripts/build-ui.js 替换为内嵌的 WAV data URI */
@@ -112,6 +113,10 @@ const STATUS_FILTERS = new Set(['downloading', 'paused', 'completed']);
 let history = Array.from({ length: 60 }, (_, i) => 8.6 + Math.sin(i / 6) * 2.2 + Math.cos(i / 3.1) * 1.1 + Math.random() * 1.4);
 let lastTick = Date.now();
 let toastTimer = 0;
+
+/* 今日已下载字节数：桥接模式由后端快照提供（stats.json 按日累计）；演示模式本地累加 */
+let todayBytes = 0;
+let mockStatsDay = dayKeyOf(new Date());
 
 let bridgeApi = null;
 let bridgeMode = false;
@@ -438,8 +443,7 @@ function updateGlobals() {
   $('#statConns').textContent = `${activeThreads} / 128`;
   $('#statConnsBar').style.width = `${clamp((activeThreads / 128) * 100, 0, 100).toFixed(0)}%`;
 
-  const downloaded = tasks.reduce((s, t) => s + (t.size * t.progress) / 100, 0);
-  $('#statToday').textContent = fmtSize(3.2 * GB + downloaded);
+  $('#statToday').textContent = todayBytes > 0 ? fmtSize(todayBytes) : '0 MB';
   $('#statDone').textContent = tasks.filter((t) => t.status === 'completed').length;
 }
 
@@ -581,6 +585,14 @@ function tick() {
 
   history.push(total);
   history.shift();
+
+  // 演示模式：按当前速度累加今日流量，跨日归零
+  const dk = dayKeyOf(new Date());
+  if (dk !== mockStatsDay) {
+    mockStatsDay = dk;
+    todayBytes = 0;
+  }
+  todayBytes += total * MB * dt;
 
   if (completedNow.length) {
     renderList();
@@ -1384,6 +1396,11 @@ function notifyCompleted(list) {
 
 function applySnapshot(payload) {
   const next = payload && Array.isArray(payload.tasks) ? payload.tasks : [];
+  // 今日已下载以 aria2c 无关的后端统计为准（tasks.json 同目录 stats.json 按日累计）
+  if (payload && payload.todayBytes !== undefined) {
+    const v = Number(payload.todayBytes);
+    todayBytes = Number.isFinite(v) && v > 0 ? v : 0;
+  }
   const prevStatus = new Map(tasks.map((t) => [t.id, t.status]));
   const prevSig = tasks.map((t) => `${t.id}:${t.status}`).join('|');
   mergeTasks(next);

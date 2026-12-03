@@ -120,6 +120,15 @@ public class DownloadEngine {
     private var startupResumeDone: Bool = false
     private var seq: Int64 = 0
 
+    // 今日已下载：按本地日期累计的字节数（stats.json），跨日自动归零。
+    // byteBaseline 记录每个任务上次看到的 downloaded，只把正增量计入今日，
+    // 因此续传重置、任务删除都不会让统计倒退。
+    private let statsFile: String
+    private var statsDay: String = ""
+    private var statsBytes: Int64 = 0
+    private var statsDirty: Bool = false
+    private let byteBaseline: HashMap<String, Int64> = HashMap<String, Int64>()
+
     // 设置：默认下载目录 / 全局限速（0 = 不限）/ 关闭按钮行为（ask / tray / exit）/ 开机启动 / 资源嗅探
     private let settingsFile: String
     private var downloadDir: String = "D:\\Downloads"
@@ -141,11 +150,15 @@ public class DownloadEngine {
 
     public init() {
         this.stateFile = resolveStateFile()
+        this.statsFile = Path(this.stateFile).parent.toString() + "\\stats.json"
         this.settingsFile = Path(this.stateFile).parent.toString() + "\\settings.json"
         this.loadSettings()
         for (t in loadState(this.stateFile)) {
             this.items.add(t)
+            // 恢复任务的已下载量属于历史，不计入今日
+            this.byteBaseline[t.id] = t.downloaded
         }
+        this.loadDailyStats()
     }
 
     public func defaultDownloadDir(): String {
@@ -363,6 +376,7 @@ public class DownloadEngine {
                 while (true) {
                     sleep(Duration.second)
                     this.step()
+                    this.accumulateDaily()
                     tick = tick + 1
                     if (tick % 2 == 0) {
                         this.saveStateNow()
@@ -1338,14 +1352,90 @@ public class DownloadEngine {
 
     public func snapshot(): JsonValue {
         let arr = JsonArray()
+        var today: Int64 = 0
         synchronized(this.lock) {
             for (t in this.items) {
                 arr.add(taskJson(t))
             }
+            today = this.statsBytes
         }
         let out = JsonObject()
         out.put("tasks", arr)
+        out.put("todayBytes", JsonInt(today))
         return out
+    }
+
+    /** 本地日期键（yyyy-MM-dd），用于判断跨日。 */
+    private func todayKey(): String {
+        return DateTime.now().format("yyyy-MM-dd")
+    }
+
+    /**
+     * 把所有任务相对上次基线的正增量累加到今日统计。
+     * 任务删除或 downloaded 回退时只更新基线、不扣减，保证今日流量只增不减。
+     */
+    private func accumulateDaily(): Unit {
+        let key = this.todayKey()
+        synchronized(this.lock) {
+            if (this.statsDay != key) {
+                // 跨日：清零，并以当前进度重建基线，昨天下载的量不计入今天
+                this.statsDay = key
+                this.statsBytes = 0
+                this.statsDirty = true
+                for (t in this.items) {
+                    this.byteBaseline[t.id] = t.downloaded
+                }
+            } else {
+                for (t in this.items) {
+                    let prev = match (this.byteBaseline.get(t.id)) {
+                        case Some(v) => v
+                        case None => t.downloaded
+                    }
+                    if (t.downloaded > prev) {
+                        this.statsBytes = this.statsBytes + (t.downloaded - prev)
+                        this.statsDirty = true
+                    }
+                    this.byteBaseline[t.id] = t.downloaded
+                }
+            }
+        }
+    }
+
+    private func loadDailyStats(): Unit {
+        let key = this.todayKey()
+        this.statsDay = key
+        try {
+            let text = String.fromUtf8(File.readFrom(Path(this.statsFile)))
+            let o = JsonValue.fromStr(text).asObject()
+            if (jsonString(o, "date", "") == key) {
+                let bytes = jsonInt(o, "bytes", 0)
+                if (bytes > 0) {
+                    this.statsBytes = bytes
+                }
+            }
+        } catch (e: Exception) {
+        }
+    }
+
+    private func saveDailyStats(): Unit {
+        var text = ""
+        var pending = false
+        synchronized(this.lock) {
+            if (this.statsDirty) {
+                let o = JsonObject()
+                o.put("date", JsonString(this.statsDay))
+                o.put("bytes", JsonInt(this.statsBytes))
+                text = o.toString()
+                this.statsDirty = false
+                pending = true
+            }
+        }
+        if (pending) {
+            try {
+                File.writeTo(Path(this.statsFile), text.toArray())
+            } catch (e: Exception) {
+            }
+        }
     }
 
     private func saveStateNow(): Unit {
@@ -1363,6 +1453,7 @@ public class DownloadEngine {
             File.writeTo(Path(this.stateFile), text.toArray())
         } catch (e: Exception) {
         }
+        this.saveDailyStats()
     }
 }
 
